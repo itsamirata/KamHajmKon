@@ -1,0 +1,129 @@
+import { useEffect, useState } from 'react';
+import { getEitaaWebApp, getRawEitaaInitData } from './sdk.ts';
+import type { VerifiedEitaaUser } from './types.ts';
+
+export type EitaaAuthStatus =
+  | 'checking'
+  | 'verified'
+  | 'guest'
+  | 'unconfigured'
+  | 'failed';
+
+export interface EitaaAuthState {
+  status: EitaaAuthStatus;
+  user: VerifiedEitaaUser | null;
+  inEitaa: boolean;
+  platform: string | null;
+  sdkVersion: string | null;
+  errorCode: string | null;
+}
+
+interface AuthResponsePayload {
+  ok?: boolean;
+  user?: VerifiedEitaaUser;
+  error?: string;
+}
+
+/**
+ * Performs server-side HMAC-SHA256 validation of Eitaa `initData`.
+ * Never trusts or reads `initDataUnsafe` for user identity or display name.
+ */
+export function useEitaaAuth(): EitaaAuthState {
+  const [state, setState] = useState<EitaaAuthState>(() => {
+    const webApp = getEitaaWebApp();
+    return {
+      status: webApp && getRawEitaaInitData() ? 'checking' : 'guest',
+      user: null,
+      inEitaa: Boolean(webApp && getRawEitaaInitData()),
+      platform: webApp?.platform || null,
+      sdkVersion: webApp?.version || null,
+      errorCode: null,
+    };
+  });
+
+  useEffect(() => {
+    const webApp = getEitaaWebApp();
+    const initData = getRawEitaaInitData();
+
+    if (!webApp || !initData) {
+      setState({
+        status: 'guest',
+        user: null,
+        inEitaa: Boolean(webApp),
+        platform: webApp?.platform || null,
+        sdkVersion: webApp?.version || null,
+        errorCode: null,
+      });
+      return;
+    }
+
+    const controller = new AbortController();
+    let cancelled = false;
+
+    async function verify() {
+      try {
+        const response = await fetch('/api/eitaa/auth', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ initData }),
+          signal: controller.signal,
+        });
+
+        const payload = (await response.json().catch(() => ({}))) as AuthResponsePayload;
+        if (cancelled) return;
+
+        if (response.ok && payload.ok && payload.user && typeof payload.user.id === 'number') {
+          setState({
+            status: 'verified',
+            user: payload.user,
+            inEitaa: true,
+            platform: webApp?.platform || null,
+            sdkVersion: webApp?.version || null,
+            errorCode: null,
+          });
+          return;
+        }
+
+        if (response.status === 503 || payload.error === 'missing_bot_token') {
+          setState({
+            status: 'unconfigured',
+            user: null,
+            inEitaa: true,
+            platform: webApp?.platform || null,
+            sdkVersion: webApp?.version || null,
+            errorCode: payload.error ?? 'missing_bot_token',
+          });
+          return;
+        }
+
+        setState({
+          status: 'failed',
+          user: null,
+          inEitaa: true,
+          platform: webApp?.platform || null,
+          sdkVersion: webApp?.version || null,
+          errorCode: payload.error ?? 'verification_failed',
+        });
+      } catch (err) {
+        if (cancelled || (err instanceof DOMException && err.name === 'AbortError')) return;
+        setState({
+          status: 'failed',
+          user: null,
+          inEitaa: true,
+          platform: webApp?.platform || null,
+          sdkVersion: webApp?.version || null,
+          errorCode: 'network_error',
+        });
+      }
+    }
+
+    void verify();
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, []);
+
+  return state;
+}

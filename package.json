@@ -1,0 +1,45 @@
+{
+  "name": "@unither/ui",
+  "version": "1.0.0",
+  "description": "A reusable Liquid Glass visual foundation for Unither applications and Mini Apps.",
+  "private": true,
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./styles.css": "./src/styles/unither.css",
+    "./tokens": "./src/tokens/index.ts",
+    "./themes": "./src/themes/index.ts",
+    "./components": "./src/components/index.ts",
+    "./layouts": "./src/layouts/index.ts",
+    "./animations": "./src/animations/index.ts",
+    "./utils": "./src/utils/index.ts"
+  },
+  "scripts": {
+    "dev": "tsx server.ts",
+    "build": "vite build",
+    "start": "node server.ts",
+    "preview": "vite preview --host 0.0.0.0 --port 4173",
+    "typecheck": "tsc --noEmit",
+    "test": "tsx tests/verify.ts"
+  },
+  "dependencies": {
+    "@fontsource/vazirmatn": "^5.2.5",
+    "@types/express": "^5.0.6",
+    "express": "^5.3.0",
+    "lucide-react": "^0.546.0",
+    "react": "^19.0.1",
+    "react-dom": "^19.0.1",
+    "tsx": "^4.23.16"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.3.3",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.1.1",
+    "tailwindcss": "^4.3.3",
+    "typescript": "^5.9.0",
+    "vite": "^8.3.0"
+  }
+}

@@ -1,0 +1,288 @@
+/* =====================================================================
+   Unither UI — Interactive Controls, Buttons, Badges & Accordions
+   Interactive Control Styles
+   ===================================================================== */
+.island-tab-active {
+  background: var(--island-active-bg);
+  border: 1px solid var(--island-active-border);
+  color: var(--island-active-text);
+  box-shadow: inset 0 1px 0 var(--island-specular);
+}
+
+.fav-btn-active {
+  background: var(--fav-bg);
+  color: var(--fav-text);
+}
+
+.toggle-track-on {
+  background: var(--toggle-on-bg);
+  border-color: var(--toggle-on-border);
+}
+
+.unither-icon-badge {
+  background: var(--tool-grad-0);
+  box-shadow: 0 10px 22px -8px var(--tool-shadow), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+  transition: transform var(--dur-fast) var(--ease-out-expo), box-shadow var(--dur-fast) ease;
+}
+.unither-icon-badge[data-variant="1"] { background: var(--tool-grad-1); }
+.unither-icon-badge[data-variant="2"] { background: var(--tool-grad-2); }
+.unither-icon-badge[data-variant="3"] { background: var(--tool-grad-3); }
+
+.group:hover .unither-icon-badge {
+  transform: scale(1.045);
+}
+
+.btn-primary {
+  background: var(--btn-primary-bg);
+  color: #ffffff;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.32), var(--btn-primary-shadow);
+  transition:
+    transform var(--dur-fast) var(--ease-out-expo),
+    filter var(--dur-fast) ease,
+    opacity var(--dur-fast) ease,
+    box-shadow var(--dur-fast) ease;
+}
+
+.btn-primary:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+
+.btn-primary:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.btn-primary:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.btn-ghost {
+  background: var(--ghost-bg);
+  border: 1px solid var(--ghost-border);
+  color: var(--ghost-text);
+  transition:
+    background-color var(--dur-fast) ease,
+    border-color var(--dur-fast) ease,
+    transform var(--dur-fast) var(--ease-out-expo),
+    color var(--dur-fast) ease;
+}
+
+.btn-ghost:hover:not(:disabled) {
+  background: var(--ghost-bg-hover);
+}
+
+.btn-ghost:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.btn-ghost:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.btn-confirm {
+  background: var(--btn-confirm-bg);
+  color: var(--btn-confirm-text);
+  border: 1px solid var(--btn-confirm-border);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55), var(--btn-confirm-shadow);
+  transition:
+    transform var(--dur-fast) var(--ease-out-expo),
+    filter var(--dur-fast) ease,
+    box-shadow var(--dur-fast) ease;
+}
+
+.btn-confirm:hover:not(:disabled) {
+  filter: brightness(1.04);
+}
+
+.btn-confirm:active:not(:disabled) {
+  transform: scale(0.97);
+  filter: brightness(0.97);
+}
+
+.btn-confirm:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.btn-soft-danger {
+  background: linear-gradient(135deg, rgba(254, 226, 226, 0.92) 0%, rgba(254, 205, 211, 0.86) 52%, rgba(253, 180, 192, 0.82) 100%);
+  color: #881337;
+  border: 1px solid rgba(225, 29, 72, 0.24);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.72),
+    inset 0 -1px 0 rgba(136, 19, 55, 0.08),
+    0 8px 20px -10px rgba(225, 29, 72, 0.3);
+  transition:
+    transform var(--dur-fast) var(--ease-out-expo),
+    filter var(--dur-fast) ease,
+    box-shadow var(--dur-fast) ease,
+    border-color var(--dur-fast) ease;
+}
+
+.dark .btn-soft-danger {
+  background: linear-gradient(135deg, rgba(244, 63, 94, 0.26) 0%, rgba(225, 29, 72, 0.2) 52%, rgba(190, 18, 60, 0.24) 100%);
+  color: #ffe4e6;
+  border: 1px solid rgba(251, 113, 133, 0.36);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 228, 230, 0.22),
+    inset 0 -1px 0 rgba(136, 19, 55, 0.18),
+    0 10px 24px -10px rgba(225, 29, 72, 0.35);
+}
+
+.btn-soft-danger:hover:not(:disabled) {
+  filter: brightness(1.04);
+  border-color: rgba(225, 29, 72, 0.38);
+}
+
+.btn-soft-danger:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.btn-soft-danger:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.btn-soft-danger:focus-visible {
+  outline: 2px solid #f43f5e;
+  outline-offset: 2px;
+}
+
+.btn-solid-danger {
+  background: #f43f5e;
+  color: #ffffff;
+  box-shadow: 0 10px 22px -8px rgba(244, 63, 94, 0.38);
+  transition:
+    transform var(--dur-fast) var(--ease-out-expo),
+    background-color var(--dur-fast) ease,
+    opacity var(--dur-fast) ease;
+}
+
+.btn-solid-danger:hover:not(:disabled) {
+  background: #e11d48;
+}
+
+.btn-solid-danger:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.btn-solid-danger:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.collapsible-grid {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition: grid-template-rows var(--dur-normal) var(--ease-out-expo), opacity var(--dur-fast) ease;
+}
+
+.collapsible-grid[data-open="true"] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.collapsible-inner {
+  overflow: hidden;
+}
+
+.press-subtle {
+  transition:
+    transform var(--dur-fast) var(--ease-out-expo),
+    background-color var(--dur-fast) ease,
+    color var(--dur-fast) ease;
+}
+
+.press-subtle:active:not(:disabled) {
+  transform: scale(0.94);
+}
+
+.unither-item-active {
+  background: linear-gradient(270deg, var(--accent-soft-bg), var(--accent-soft-bg-2));
+  border-color: var(--accent-focus);
+  box-shadow: 0 0 22px -6px var(--accent-soft-glow);
+  transform: scale(1.02);
+}
+
+/* Native Unither Liquid Glass Range Slider */
+.unither-range {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 8px;
+  border-radius: 999px;
+  background: linear-gradient(
+    to right,
+    var(--accent-1) 0%,
+    var(--accent-2) var(--range-percent, 70%),
+    rgba(148, 163, 184, 0.28) var(--range-percent, 70%),
+    rgba(148, 163, 184, 0.28) 100%
+  );
+  outline: none;
+  cursor: pointer;
+  transition: opacity var(--dur-fast) ease;
+}
+
+.unither-range:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.unither-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  background: #ffffff;
+  border: 2.5px solid var(--accent-1);
+  box-shadow: 0 4px 12px -2px var(--accent-soft-glow), 0 1px 3px rgba(15, 23, 42, 0.25);
+  transition: transform var(--dur-fast) var(--ease-out-expo), box-shadow var(--dur-fast) ease;
+}
+
+.unither-range:not(:disabled):hover::-webkit-slider-thumb {
+  transform: scale(1.08);
+}
+
+.unither-range:not(:disabled):active::-webkit-slider-thumb {
+  transform: scale(0.96);
+}
+
+.unither-range::-moz-range-thumb {
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  background: #ffffff;
+  border: 2.5px solid var(--accent-1);
+  box-shadow: 0 4px 12px -2px var(--accent-soft-glow), 0 1px 3px rgba(15, 23, 42, 0.25);
+  transition: transform var(--dur-fast) var(--ease-out-expo);
+}
+
+.unither-dropzone-active {
+  border-color: var(--accent-focus);
+  background: linear-gradient(145deg, var(--accent-soft-bg), var(--accent-soft-bg-2));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25), 0 18px 40px -16px var(--accent-soft-glow);
+}
+
+.compare-checkerboard {
+  background-color: #e2e8f0;
+  background-image:
+    linear-gradient(45deg, rgba(15, 23, 42, 0.08) 25%, transparent 25%),
+    linear-gradient(-45deg, rgba(15, 23, 42, 0.08) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, rgba(15, 23, 42, 0.08) 75%),
+    linear-gradient(-45deg, transparent 75%, rgba(15, 23, 42, 0.08) 75%);
+  background-size: 16px 16px;
+  background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+}
+
+.dark .compare-checkerboard {
+  background-color: #0f172a;
+  background-image:
+    linear-gradient(45deg, rgba(255, 255, 255, 0.06) 25%, transparent 25%),
+    linear-gradient(-45deg, rgba(255, 255, 255, 0.06) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, rgba(255, 255, 255, 0.06) 75%),
+    linear-gradient(-45deg, transparent 75%, rgba(255, 255, 255, 0.06) 75%);
+}
+
