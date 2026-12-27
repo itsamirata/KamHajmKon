@@ -62,7 +62,13 @@ export function useEitaaAuth(): EitaaAuthState {
 
     async function verify() {
       try {
-        const response = await fetch('/api/eitaa/auth', {
+        const apiBase =
+          typeof import.meta.env?.VITE_API_BASE_URL === 'string'
+            ? import.meta.env.VITE_API_BASE_URL.trim().replace(/\/+$/, '')
+            : '';
+        const authEndpoint = apiBase ? `${apiBase}/api/eitaa/auth` : '/api/eitaa/auth';
+
+        const response = await fetch(authEndpoint, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ initData }),

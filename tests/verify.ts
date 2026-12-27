@@ -3,6 +3,12 @@ import {
   signEitaaInitDataForTest,
   verifyEitaaInitData,
 } from '../server/eitaaAuth.ts';
+import {
+  constantTimeEqual,
+  signEitaaInitDataWebCrypto,
+  verifyEitaaInitDataWebCrypto,
+} from '../worker/src/eitaaAuth.ts';
+import worker, { parseAllowedOrigins } from '../worker/src/index.ts';
 import { computeTargetDimensions } from '../src/features/compressor/imageCompressor.ts';
 import {
   getUserSettingsKey,
@@ -352,7 +358,181 @@ async function runTests() {
     'my photo-compressed.webp'
   );
 
-  console.log('ALL SMART ENGINE, AUTH, ACCOUNT, ARCHIVE V2 & UTILITY TESTS PASSED');
+  // 12. Standalone Cloudflare Worker (Web Crypto API, CORS, 32KB limit, status/error parity)
+  assert.equal(constantTimeEqual(new Uint8Array([1, 2, 3]), new Uint8Array([1, 2, 3])), true);
+  assert.equal(constantTimeEqual(new Uint8Array([1, 2, 3]), new Uint8Array([1, 2, 4])), false);
+  assert.equal(constantTimeEqual(new Uint8Array([1, 2]), new Uint8Array([1, 2, 3])), false);
+
+  // Cross-parity: Node-signed initData verifies on Web Crypto, and Web-Crypto-signed verifies on Node
+  const nowReal = Math.floor(Date.now() / 1000);
+  const crossNodeSigned = signEitaaInitDataForTest(
+    {
+      query_id: 'AAH999',
+      auth_date: String(nowReal - 15),
+      user: JSON.stringify({ id: 555666, first_name: 'سارا', last_name: 'کریمی' }),
+    },
+    botToken
+  );
+  const webCryptoRes = await verifyEitaaInitDataWebCrypto(crossNodeSigned, botToken, {
+    nowUnixSeconds: nowReal,
+  });
+  assert.equal(webCryptoRes.isValid, true);
+  if (webCryptoRes.isValid) {
+    assert.equal(webCryptoRes.user.id, 555666);
+    assert.equal(webCryptoRes.user.fullName, 'سارا کریمی');
+  }
+
+  const crossWebSigned = await signEitaaInitDataWebCrypto(
+    {
+      query_id: 'AAH777',
+      auth_date: String(nowReal - 10),
+      user: JSON.stringify({ id: 777888, first_name: 'رضا', username: 'reza_w' }),
+    },
+    botToken
+  );
+  const nodeCheck = verifyEitaaInitData(crossWebSigned, botToken, { nowUnixSeconds: nowReal });
+  assert.equal(nodeCheck.isValid, true);
+
+  // Wildcard & malformed origins are rejected by allowlist parser
+  const parsedOrigins = parseAllowedOrigins(
+    'https://user.github.io/, *, invalid-origin, http://localhost:3000 '
+  );
+  assert.equal(parsedOrigins.has('https://user.github.io'), true);
+  assert.equal(parsedOrigins.has('http://localhost:3000'), true);
+  assert.equal(parsedOrigins.has('*'), false);
+  assert.equal(parsedOrigins.size, 2);
+
+  const workerEnv = {
+    EITAA_BOT_TOKEN: botToken,
+    EITAA_INIT_DATA_MAX_AGE_SEC: '86400',
+    ALLOWED_ORIGINS: 'https://user.github.io',
+  };
+
+  // GET /api/health
+  const healthOk = await worker.fetch(
+    new Request('https://api.example.workers.dev/api/health', {
+      headers: { Origin: 'https://user.github.io' },
+    }),
+    workerEnv
+  );
+  assert.equal(healthOk.status, 200);
+  assert.equal(healthOk.headers.get('Access-Control-Allow-Origin'), 'https://user.github.io');
+  assert.deepEqual(await healthOk.json(), { ok: true, eitaaAuthConfigured: true });
+
+  const healthUnconf = await worker.fetch(
+    new Request('https://api.example.workers.dev/api/health'),
+    { ALLOWED_ORIGINS: 'https://user.github.io' }
+  );
+  assert.deepEqual(await healthUnconf.json(), { ok: true, eitaaAuthConfigured: false });
+
+  // OPTIONS preflight allowed vs disallowed
+  const preflightOk = await worker.fetch(
+    new Request('https://api.example.workers.dev/api/eitaa/auth', {
+      method: 'OPTIONS',
+      headers: { Origin: 'https://user.github.io' },
+    }),
+    workerEnv
+  );
+  assert.equal(preflightOk.status, 204);
+  assert.equal(preflightOk.headers.get('Access-Control-Allow-Origin'), 'https://user.github.io');
+
+  const preflightBlocked = await worker.fetch(
+    new Request('https://api.example.workers.dev/api/eitaa/auth', {
+      method: 'OPTIONS',
+      headers: { Origin: 'https://evil.example.com' },
+    }),
+    workerEnv
+  );
+  assert.equal(preflightBlocked.status, 403);
+  assert.equal(preflightBlocked.headers.get('Access-Control-Allow-Origin'), null);
+
+  // POST /api/eitaa/auth success
+  const authOk = await worker.fetch(
+    new Request('https://api.example.workers.dev/api/eitaa/auth', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Origin: 'https://user.github.io',
+      },
+      body: JSON.stringify({ initData: crossWebSigned }),
+    }),
+    workerEnv
+  );
+  assert.equal(authOk.status, 200);
+  assert.equal(authOk.headers.get('Cache-Control'), 'no-store');
+  assert.equal(authOk.headers.get('Access-Control-Allow-Origin'), 'https://user.github.io');
+  const authOkBody = (await authOk.json()) as { ok: boolean; user: { id: number } };
+  assert.equal(authOkBody.ok, true);
+  assert.equal(authOkBody.user.id, 777888);
+
+  // Missing bot token -> 503
+  const authNoToken = await worker.fetch(
+    new Request('https://api.example.workers.dev/api/eitaa/auth', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ initData: crossWebSigned }),
+    }),
+    {}
+  );
+  assert.equal(authNoToken.status, 503);
+  assert.equal(((await authNoToken.json()) as { error: string }).error, 'missing_bot_token');
+
+  // Tampered initData -> 401
+  const authBad = await worker.fetch(
+    new Request('https://api.example.workers.dev/api/eitaa/auth', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ initData: crossWebSigned.replace('777888', '777889') }),
+    }),
+    workerEnv
+  );
+  assert.equal(authBad.status, 401);
+
+  // Malformed JSON -> 400 invalid_json
+  const authMalformed = await worker.fetch(
+    new Request('https://api.example.workers.dev/api/eitaa/auth', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{bad json',
+    }),
+    workerEnv
+  );
+  assert.equal(authMalformed.status, 400);
+  assert.equal(((await authMalformed.json()) as { error: string }).error, 'invalid_json');
+
+  // Oversized body > 32KB (without Content-Length via stream) -> 413 payload_too_large
+  const hugeStream = new ReadableStream({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode(`{"initData":"${'a'.repeat(33 * 1024)}"}`));
+      controller.close();
+    },
+  });
+  const authHuge = await worker.fetch(
+    new Request('https://api.example.workers.dev/api/eitaa/auth', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: hugeStream,
+      // @ts-expect-error Node fetch requires duplex for streamed Request bodies
+      duplex: 'half',
+    }),
+    workerEnv
+  );
+  assert.equal(authHuge.status, 413);
+  assert.equal(((await authHuge.json()) as { error: string }).error, 'payload_too_large');
+
+  // Wrong method -> 405 & unknown route -> 404
+  const methodWrong = await worker.fetch(
+    new Request('https://api.example.workers.dev/api/eitaa/auth', { method: 'GET' }),
+    workerEnv
+  );
+  assert.equal(methodWrong.status, 405);
+  const notFound = await worker.fetch(
+    new Request('https://api.example.workers.dev/api/other'),
+    workerEnv
+  );
+  assert.equal(notFound.status, 404);
+
+  console.log('ALL SMART ENGINE, AUTH, ACCOUNT, ARCHIVE V2, WORKER & UTILITY TESTS PASSED');
 }
 
 runTests().catch((err) => {
