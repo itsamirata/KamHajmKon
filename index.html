@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="fa" dir="rtl" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>کم‌حجم کن! — فشرده‌سازی سریع و امن تصاویر</title>
+    <meta
+      name="description"
+      content="برنامک فشرده‌سازی تصویر کم‌حجم کن! برای ایتا — کاهش حجم JPEG، PNG و WebP، تغییر اندازه و مقایسه زنده کاملاً در مرورگر شما."
+    />
+    <meta property="og:title" content="کم‌حجم کن! — فشرده‌سازی سریع و امن تصاویر" />
+    <meta
+      property="og:description"
+      content="برنامک فشرده‌سازی تصویر کم‌حجم کن! برای ایتا — کاهش حجم JPEG، PNG و WebP، تغییر اندازه و مقایسه زنده کاملاً در مرورگر شما."
+    />
+    <meta name="theme-color" content="#070b14" />
+    <link rel="icon" type="image/svg+xml" href="./assets/unither-mark.svg" />
+    <!-- Official Eitaa Mini App JS SDK: must be loaded directly from Eitaa CDN before other scripts -->
+    <script src="https://developer.eitaa.com/eitaa-web-app.js"></script>
+    <script>
+      (function () {
+        try {
+          var raw = localStorage.getItem('unither_ui_settings_v1');
+          var parsed = raw ? JSON.parse(raw) : null;
+          var savedTheme = parsed && (parsed.theme === 'light' || parsed.theme === 'dark') ? parsed.theme : 'dark';
+          var savedPalette = parsed ? parsed.palette : 'cyan';
+          var canvasMap = {
+            cyan: { light: '#eef4fb', dark: '#070b14' },
+            violet: { light: '#f4f1fb', dark: '#0c0817' },
+            rose: { light: '#fbf1f5', dark: '#140910' },
+            emerald: { light: '#eef7f3', dark: '#06120e' },
+            amber: { light: '#fcf5ec', dark: '#140c06' },
+            crimson: { light: '#fbf0f1', dark: '#15080a' }
+          };
+          var validPalette = canvasMap[savedPalette] ? savedPalette : 'cyan';
+          document.documentElement.setAttribute('data-palette', validPalette);
+          if (savedTheme === 'light') {
+            document.documentElement.classList.remove('dark');
+          } else {
+            document.documentElement.classList.add('dark');
+          }
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) meta.setAttribute('content', canvasMap[validPalette][savedTheme]);
+        } catch (e) {}
+      })();
+    </script>
+  </head>
+  <body class="antialiased">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

@@ -1,0 +1,258 @@
+/* =====================================================================
+   Unither UI — Motion Tokens, Compositor-Only Keyframes & Reduced Motion
+   Motion Tokens & Keyframes
+   ===================================================================== */
+:root {
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-soft: cubic-bezier(0.22, 1, 0.36, 1);
+  --dur-fast: 140ms;
+  --dur-normal: 220ms;
+  --dur-smooth: 280ms;
+}
+
+@keyframes viewEnter {
+  0% {
+    opacity: 0;
+    transform: translateY(10px) scale(0.99);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.animate-view-enter {
+  animation: viewEnter var(--dur-normal) var(--ease-out-expo) both;
+}
+
+@keyframes cardEnter {
+  0% {
+    opacity: 0;
+    transform: translateY(10px) scale(0.985);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.animate-card-enter {
+  animation: cardEnter var(--dur-normal) var(--ease-out-expo) both;
+}
+
+@keyframes resultPop {
+  0% {
+    opacity: 0;
+    transform: translateY(8px) scale(0.97);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.animate-result-pop {
+  animation: resultPop 220ms var(--ease-out-expo) both;
+}
+
+@keyframes slideUp {
+  0% {
+    opacity: 0;
+    transform: translateY(14px) scale(0.975);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.animate-slide-up {
+  animation: slideUp 220ms var(--ease-out-expo) both;
+}
+
+@keyframes toastIn {
+  0% {
+    opacity: 0;
+    filter: blur(8px);
+    transform: translate3d(0, -10px, 0) scale(0.96);
+  }
+  100% {
+    opacity: 1;
+    filter: blur(0);
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes toastOut {
+  0% {
+    opacity: 1;
+    filter: blur(0);
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    filter: blur(6px);
+    transform: translate3d(0, -6px, 0) scale(0.97);
+  }
+}
+
+.animate-toast-in {
+  animation: toastIn 260ms var(--ease-out-expo) both;
+  will-change: transform, opacity, filter;
+}
+
+.animate-toast-out {
+  animation: toastOut 200ms var(--ease-soft) both;
+  will-change: transform, opacity, filter;
+}
+
+@keyframes backdropIn {
+  0% { opacity: 0; }
+  100% { opacity: 1; }
+}
+
+@keyframes backdropOut {
+  0% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+.animate-backdrop-in {
+  animation: backdropIn 180ms ease-out both;
+}
+
+.animate-backdrop-out {
+  animation: backdropOut 150ms ease-in both;
+}
+
+@keyframes modalIn {
+  0% {
+    opacity: 0;
+    transform: scale(0.94) translateY(10px);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes modalOut {
+  0% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(0.96) translateY(6px);
+  }
+}
+
+.animate-modal-in {
+  animation: modalIn 220ms var(--ease-out-expo) both;
+}
+
+.animate-modal-out {
+  animation: modalOut 150ms ease-in both;
+}
+
+@keyframes checkPop {
+  0% {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.animate-check-pop {
+  animation: checkPop 180ms var(--ease-out-expo) both;
+}
+
+@keyframes paletteRimSheen {
+  0% { transform: translate3d(-50%, 0, 0); }
+  100% { transform: translate3d(55%, 0, 0); }
+}
+
+@keyframes paletteRimSheenAmbient {
+  0%, 72% {
+    transform: translate3d(-55%, 0, 0);
+    opacity: 0;
+  }
+  78% {
+    opacity: 0.55;
+  }
+  92% {
+    transform: translate3d(55%, 0, 0);
+    opacity: 0;
+  }
+  100% {
+    transform: translate3d(55%, 0, 0);
+    opacity: 0;
+  }
+}
+
+@keyframes paletteCardActivate {
+  0% { transform: scale(0.975); }
+  65% { transform: scale(1.012); }
+  100% { transform: scale(1); }
+}
+
+@keyframes unitherShimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+.unither-skeleton {
+  background: linear-gradient(
+    90deg,
+    var(--subtle-bg) 25%,
+    var(--subtle-bg-hover) 50%,
+    var(--subtle-bg) 75%
+  );
+  background-size: 200% 100%;
+  animation: unitherShimmer 1.6s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-view-enter,
+  .animate-card-enter,
+  .animate-result-pop,
+  .animate-slide-up,
+  .animate-toast-in,
+  .animate-toast-out,
+  .animate-backdrop-in,
+  .animate-backdrop-out,
+  .animate-modal-in,
+  .animate-modal-out,
+  .animate-check-pop,
+  .unither-skeleton,
+  .palette-glass-card,
+  .palette-glass-card::after {
+    animation: none !important;
+  }
+  .palette-glass-card::after {
+    display: none !important;
+  }
+  .collapsible-grid {
+    transition: none !important;
+  }
+  .liquid-island,
+  .liquid-modal,
+  .glass-panel,
+  .glass-panel-interactive,
+  .unither-icon-badge,
+  .press-subtle,
+  .btn-primary,
+  .btn-ghost,
+  .btn-confirm,
+  .btn-soft-danger,
+  .btn-solid-danger,
+  .palette-glass-card,
+  .palette-glass-face,
+  body,
+  .unither-bg,
+  .unither-bg::before {
+    transition-duration: 0ms !important;
+  }
+}

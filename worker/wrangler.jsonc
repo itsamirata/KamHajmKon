@@ -1,0 +1,13 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "kamhajmkon-api",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-08-01",
+  "observability": {
+    "enabled": true
+  },
+  "vars": {
+    "EITAA_INIT_DATA_MAX_AGE_SEC": "86400",
+    "ALLOWED_ORIGINS": "https://itsamirata.github.io"
+  }
+}

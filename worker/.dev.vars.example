@@ -1,0 +1,4 @@
+# Copy to .dev.vars for local `npx wrangler dev` testing only (never commit real secrets!)
+EITAA_BOT_TOKEN=
+EITAA_INIT_DATA_MAX_AGE_SEC=86400
+ALLOWED_ORIGINS=http://localhost:3000,http://127.0.0.1:3000
