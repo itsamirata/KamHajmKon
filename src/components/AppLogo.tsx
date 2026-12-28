@@ -17,7 +17,7 @@ const SIZE_CLASSES: Record<NonNullable<AppLogoProps['size']>, string> = {
  * Brand mark image with rounded squircle geometry.
  */
 export function AppLogo({
-  src = './assets/unither-mark.svg',
+  src = './assets/unither-mark.png',
   alt = '',
   size = 'sm',
   className,
@@ -27,7 +27,7 @@ export function AppLogo({
       src={src}
       alt={alt}
       aria-hidden={alt === '' ? true : undefined}
-      className={cn(SIZE_CLASSES[size], 'shrink-0 shadow-sm object-cover', className)}
+      className={cn(SIZE_CLASSES[size], 'shrink-0 shadow-sm object-contain', className)}
     />
   );
 }

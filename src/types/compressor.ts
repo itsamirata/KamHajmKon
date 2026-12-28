@@ -1,5 +1,10 @@
-export type SupportedImageMime = 'image/jpeg' | 'image/png' | 'image/webp';
-export type OutputImageMime = SupportedImageMime | 'image/avif';
+export type SupportedImageMime =
+  | 'image/jpeg'
+  | 'image/png'
+  | 'image/webp'
+  | 'image/avif';
+
+export type OutputImageMime = SupportedImageMime;
 export type OutputFormatOption = 'auto' | 'original' | OutputImageMime;
 
 export type ImageContentKind = 'photo' | 'graphic' | 'mixed';
@@ -10,18 +15,33 @@ export interface ImageProfile {
   fileSize: number;
   mime: SupportedImageMime;
   hasAlpha: boolean;
+  /** True when alpha presence/absence was reliably verified */
+  alphaCertain: boolean;
+  /** Fraction of sampled/checked pixels with alpha < 252 */
+  alphaPixelRatio?: number;
   kind: ImageContentKind;
+  /** Heuristic confidence in [0, 1] for content classification */
+  classificationConfidence?: number;
   bytesPerPixel: number;
 }
 
+export interface QualityMetrics {
+  /** Structural similarity index in [0, 1], or null if unavailable */
+  ssim: number | null;
+  /** Peak signal-to-noise ratio in dB (100 when identical), or null if unavailable */
+  psnr: number | null;
+  /** Whether metrics were measured from pixel buffers, estimated conservatively, or lossless */
+  method: 'measured' | 'estimated' | 'lossless';
+}
+
 export interface CompressionOptions {
-  /** 'auto' selects the optimal modern format (AVIF/WebP/JPEG/PNG) automatically */
+  /** 'auto' selects JPEG or PNG based on content, alpha, quality, and compatibility */
   format: OutputFormatOption;
   /**
    * Compression intensity from 0 to 100:
-   * - 0%   : minimal compression (prioritizes preserving original details)
-   * - 50%  : balanced compression (default)
-   * - 100% : maximum effort to reduce file size
+   * - 0%   : highest priority for preserving visual quality
+   * - 50%  : balanced quality and file size (default)
+   * - 100% : strongest acceptable reduction honoring quality floors
    */
   compressionLevel: number;
   resizeEnabled: boolean;
@@ -59,10 +79,12 @@ export interface CompressedResult {
   fileName: string;
   savedBytes: number;
   savedPercent: number;
-  /** True when the original file was kept to avoid increasing file size */
+  /** True when the original file was kept to preserve quality or avoid increasing size */
   keptOriginal?: boolean;
-  /** Concise Persian explanation of the strategy chosen by the smart engine */
+  /** Concise Persian explanation of the strategy chosen by the engine */
   strategyNote?: string;
+  /** Lightweight structural quality assessment of the chosen output */
+  qualityMetrics?: QualityMetrics;
 }
 
 export interface ImageQueueItem {

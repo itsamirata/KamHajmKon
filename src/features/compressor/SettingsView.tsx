@@ -1,9 +1,11 @@
 import {
+  Bell,
   Link2,
   Maximize2,
   RotateCcw,
   Unlink2,
 } from 'lucide-react';
+import { supportsEitaaWriteAccess, type EitaaAuthState } from '../../eitaa/index.ts';
 import {
   Button,
   GlassCard,
@@ -11,25 +13,23 @@ import {
   PageHeader,
   RangeSlider,
   Section,
-  SegmentedControl,
   ToggleSwitch,
 } from '../../index.ts';
-import type { CompressorDefaults, OutputFormatOption } from '../../types/compressor.ts';
+import type { CompressorDefaults } from '../../types/compressor.ts';
 import { toEnglishDigits, toPersianDigits } from '../../utils/persian.ts';
+import { OutputFormatSelector } from './OutputFormatSelector.tsx';
 import { getCompressionLevelLabel } from './smartEngine.ts';
 
 export interface SettingsViewProps {
   defaults: CompressorDefaults;
   onChangeDefaults: (next: CompressorDefaults) => void;
   onRequestReset: () => void;
+  eitaaAuth: EitaaAuthState;
+  updatingReminders: boolean;
+  onToggleReminders: (enabled: boolean) => void;
+  requestingWriteAccess: boolean;
+  onRequestWriteAccess: () => void;
 }
-
-const DEFAULT_FORMAT_OPTIONS: Array<{ value: OutputFormatOption; label: string }> = [
-  { value: 'auto', label: 'هوشمند' },
-  { value: 'original', label: 'اصلی' },
-  { value: 'image/webp', label: 'WebP' },
-  { value: 'image/jpeg', label: 'JPEG' },
-];
 
 const WIDTH_PRESETS = [1920, 1280, 1080, 720];
 
@@ -37,6 +37,11 @@ export function SettingsView({
   defaults,
   onChangeDefaults,
   onRequestReset,
+  eitaaAuth,
+  updatingReminders,
+  onToggleReminders,
+  requestingWriteAccess,
+  onRequestWriteAccess,
 }: SettingsViewProps) {
   const update = (patch: Partial<CompressorDefaults>) => {
     onChangeDefaults({ ...defaults, ...patch });
@@ -64,23 +69,11 @@ export function SettingsView({
       {/* Smart Compression Defaults */}
       <Section title="پیش‌فرض‌های فشرده‌سازی">
         <GlassCard className="space-y-5">
-          <div className="space-y-2">
-            <div className="text-xs font-semibold text-theme-secondary">فرمت خروجی پیش‌فرض</div>
-            <SegmentedControl<OutputFormatOption>
-              ariaLabel="فرمت خروجی پیش‌فرض"
-              size="sm"
-              options={DEFAULT_FORMAT_OPTIONS}
-              value={
-                defaults.defaultFormat === 'image/png' || defaults.defaultFormat === 'image/avif'
-                  ? 'auto'
-                  : defaults.defaultFormat
-              }
-              onChange={(defaultFormat) => update({ defaultFormat })}
-            />
-            <p className="text-xs text-theme-muted leading-5">
-              در حالت «هوشمند»، برنامه با بررسی محتوا و شفافیت تصویر، بهترین فرمت (AVIF، WebP، JPEG یا PNG) را انتخاب می‌کند.
-            </p>
-          </div>
+          <OutputFormatSelector
+            label="فرمت خروجی پیش‌فرض"
+            value={defaults.defaultFormat}
+            onChange={(defaultFormat) => update({ defaultFormat })}
+          />
 
           <div className="border-t glass-divider pt-4">
             <RangeSlider
@@ -218,6 +211,56 @@ export function SettingsView({
               بازنشانی تنظیمات فشرده‌سازی
             </Button>
           </div>
+        </GlassCard>
+      </Section>
+
+      {/* Periodic Eitaa Reminders */}
+      <Section title="یادآوری‌های دوره‌ای">
+        <GlassCard className="space-y-3">
+          {eitaaAuth.status === 'verified' && eitaaAuth.messaging?.configured ? (
+            <>
+              <ToggleSwitch
+                label="یادآوری‌های دوره‌ای"
+                description="در صورت عدم استفاده، هر ۲ تا ۳ روز یک‌بار و حداکثر سه پیام ارسال می‌شود."
+                checked={eitaaAuth.messaging.remindersEnabled}
+                disabled={updatingReminders}
+                onChange={onToggleReminders}
+              />
+
+              {eitaaAuth.messaging.writeAccessStatus !== 'granted' && (
+                <div className="border-t glass-divider pt-3 flex items-center justify-between gap-3 flex-wrap">
+                  <span className="text-xs text-theme-secondary leading-6">
+                    {eitaaAuth.messaging.writeAccessStatus === 'denied' ||
+                    eitaaAuth.messaging.writeAccessStatus === 'revoked'
+                      ? 'برای دریافت پیام‌ها، مجوز ارسال پیام را دوباره فعال کنید.'
+                      : 'برای دریافت پیام‌ها در ایتا، تأیید مجوز ارسال پیام لازم است.'}
+                  </span>
+                  {supportsEitaaWriteAccess() && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      loading={requestingWriteAccess}
+                      leadingIcon={<Bell className="w-4 h-4" />}
+                      onClick={onRequestWriteAccess}
+                    >
+                      {eitaaAuth.messaging.writeAccessStatus === 'unknown'
+                        ? 'فعال‌سازی پیام‌ها'
+                        : 'فعال‌سازی دوباره پیام‌ها'}
+                    </Button>
+                  )}
+                </div>
+              )}
+            </>
+          ) : (
+            <div className="flex items-start gap-2.5 text-xs text-theme-secondary leading-6">
+              <Bell className="w-4 h-4 text-theme-accent shrink-0 mt-0.5" />
+              <span>
+                {eitaaAuth.status === 'verified'
+                  ? 'سرویس ارسال پیام و یادآوری‌ها هنوز روی سرور فعال نشده است.'
+                  : 'برای مدیریت یادآوری‌های دوره‌ای در ایتا، برنامک را از داخل ایتا باز کنید.'}
+              </span>
+            </div>
+          )}
         </GlassCard>
       </Section>
     </div>

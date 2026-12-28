@@ -1,4 +1,4 @@
-import { ImagePlus } from 'lucide-react';
+import { ImagePlus, Sparkles } from 'lucide-react';
 import { useRef, useState, type DragEvent } from 'react';
 import { Button, GlassCard, IconBadge } from '../../index.ts';
 import { cn } from '../../utils/cn.ts';
@@ -37,11 +37,26 @@ export function DropZone({ onFilesSelected, verifiedFirstName }: DropZoneProps) 
   };
 
   return (
-    <div className="max-w-lg mx-auto space-y-2.5 animate-view-enter">
+    <div className="max-w-lg mx-auto space-y-3 animate-view-enter">
       {verifiedFirstName && (
-        <p className="text-center text-xs sm:text-sm font-medium text-theme-secondary">
-          سلام <span className="font-extrabold text-theme-primary">{verifiedFirstName}</span> عزیز
-        </p>
+        <GlassCard
+          surface="accent-stage"
+          padding="sm"
+          radius="2xl"
+          className="flex items-center gap-3 px-4 py-3"
+        >
+          <span className="accent-soft-badge w-10 h-10 rounded-xl inline-flex items-center justify-center shrink-0">
+            <Sparkles className="w-4.5 h-4.5" />
+          </span>
+          <div className="min-w-0">
+            <p className="text-sm sm:text-base font-black text-theme-primary leading-snug truncate">
+              سلام <span className="text-theme-accent">{verifiedFirstName}</span> عزیز!
+            </p>
+            <p className="text-xs text-theme-secondary leading-5 mt-0.5">
+              آماده‌اید تصاویرتان را سریع و باکیفیت کم‌حجم کنید؟
+            </p>
+          </div>
+        </GlassCard>
       )}
 
       <GlassCard
@@ -67,7 +82,7 @@ export function DropZone({ onFilesSelected, verifiedFirstName }: DropZoneProps) 
         <input
           ref={inputRef}
           type="file"
-          accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
+          accept="image/jpeg,image/png,image/webp,image/avif,.jpg,.jpeg,.png,.webp,.avif"
           multiple
           className="sr-only"
           onChange={(e) => {

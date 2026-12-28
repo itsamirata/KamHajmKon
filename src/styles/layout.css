@@ -19,7 +19,8 @@
     background-color: var(--bg-canvas);
     color: var(--text-primary);
     overflow-x: clip;
-    font-feature-settings: "ss01", "tnum";
+    font-variant-numeric: proportional-nums;
+    font-feature-settings: "ss01", "pnum";
     transition: background-color var(--dur-normal) ease, color var(--dur-normal) ease;
   }
 
@@ -120,7 +121,9 @@
 }
 
 .tabular-nums {
-  font-variant-numeric: tabular-nums;
+  --tw-numeric-spacing: proportional-nums;
+  font-variant-numeric: proportional-nums;
+  font-feature-settings: "ss01", "pnum";
 }
 
 /* Semantic Text Utilities */

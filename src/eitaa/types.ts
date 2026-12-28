@@ -58,6 +58,7 @@ export interface EitaaWebApp {
   openLink?: (url: string, options?: { try_instant_view?: boolean }) => void;
   openEitaaLink?: (url: string) => void;
   downloadFile?: (params: EitaaDownloadFileParams, callback?: (accepted: boolean) => void) => void;
+  requestWriteAccess?: (callback?: (granted: boolean) => void) => void;
 }
 
 declare global {
@@ -68,6 +69,16 @@ declare global {
   }
 }
 
+export type EitaaWriteAccessStatus = 'unknown' | 'granted' | 'denied' | 'revoked';
+export type EitaaWelcomeStatus = 'pending' | 'sending' | 'sent' | 'failed';
+
+export interface EitaaMessagingState {
+  writeAccessStatus: EitaaWriteAccessStatus;
+  remindersEnabled: boolean;
+  welcomeStatus: EitaaWelcomeStatus;
+  configured: boolean;
+}
+
 export interface VerifiedEitaaUser {
   id: number;
   firstName: string;
@@ -75,4 +86,5 @@ export interface VerifiedEitaaUser {
   fullName: string;
   username?: string;
   languageCode?: string;
+  allowsWriteToPm?: boolean;
 }

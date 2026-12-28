@@ -1,11 +1,7 @@
 import {
-  Archive,
   ArrowLeft,
-  CheckCircle2,
   Download,
-  Eye,
   History,
-  ImagePlus,
   Minimize2,
   Plus,
   Settings,
@@ -16,20 +12,23 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   initEitaaMiniApp,
+  reportEitaaUserActivity,
+  reportEitaaWriteAccess,
+  requestEitaaWriteAccess,
+  supportsEitaaWriteAccess,
   syncEitaaChromeColors,
   triggerEitaaHaptic,
+  updateEitaaReminderPreference,
   useEitaaAuth,
   useEitaaBackButton,
 } from '../../eitaa/index.ts';
 import {
   AppLogo,
   AppShell,
-  Badge,
   Button,
   ConfirmDialog,
   GlassCard,
   RangeSlider,
-  SegmentedControl,
   ThemeToggle,
   getPaletteCanvasHex,
   loadStoredThemeState,
@@ -46,7 +45,6 @@ import type {
 import {
   calculateSavings,
   formatFileSize,
-  formatSavingsPercent,
   mimeToShortLabel,
 } from '../../utils/fileSize.ts';
 import { toPersianDigits } from '../../utils/persian.ts';
@@ -83,7 +81,8 @@ import {
   triggerBlobDownload,
   validateImageFile,
 } from './imageCompressor.ts';
-import { ImageQueueItemCard } from './ImageQueueItem.tsx';
+import { DownloadView } from './DownloadView.tsx';
+import { OutputFormatSelector } from './OutputFormatSelector.tsx';
 import {
   DEFAULT_COMPRESSOR_SETTINGS,
   getUserThemeKey,
@@ -95,13 +94,6 @@ import { SettingsView } from './SettingsView.tsx';
 import { getCompressionLevelLabel } from './smartEngine.ts';
 
 type AppTab = 'compress' | 'history' | 'settings' | 'account';
-
-const FORMAT_OPTIONS: Array<{ value: OutputFormatOption; label: string }> = [
-  { value: 'auto', label: 'هوشمند' },
-  { value: 'original', label: 'اصلی' },
-  { value: 'image/webp', label: 'WebP' },
-  { value: 'image/jpeg', label: 'JPEG' },
-];
 
 const MAX_VISIBLE_TOASTS = 3;
 const TOAST_EXIT_MS = 210;
@@ -131,6 +123,7 @@ export function CompressorApp() {
 
   const initialDefaults = useMemo(() => loadCompressorDefaults(null), []);
   const [activeTab, setActiveTab] = useState<AppTab>('compress');
+  const [showResultPage, setShowResultPage] = useState(false);
   const [defaults, setDefaults] = useState<CompressorDefaults>(initialDefaults);
 
   const [format, setFormat] = useState<OutputFormatOption>(initialDefaults.defaultFormat);
@@ -146,6 +139,7 @@ export function CompressorApp() {
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
   const [confirmResetOpen, setConfirmResetOpen] = useState(false);
   const [confirmClearHistoryOpen, setConfirmClearHistoryOpen] = useState(false);
+  const [formatModalOpen, setFormatModalOpen] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
   const [isZipping, setIsZipping] = useState(false);
 
@@ -188,6 +182,9 @@ export function CompressorApp() {
   historyCompareRef.current = historyCompareItem;
   const runTokenRef = useRef(0);
   const loadedUserIdRef = useRef<number | null>(null);
+  const writePromptAttemptedRef = useRef<number | null>(null);
+  const [updatingReminders, setUpdatingReminders] = useState(false);
+  const [requestingWriteAccess, setRequestingWriteAccess] = useState(false);
 
   const haptic = useCallback(
     (kind: 'light' | 'medium' | 'selection' | 'success' | 'warning' | 'error') => {
@@ -295,6 +292,118 @@ export function CompressorApp() {
     if (storedUserTheme.palette !== palette) setPalette(storedUserTheme.palette);
   }, [verifiedUserId, theme, palette, setTheme, setPalette]);
 
+  const handleRequestWriteAccess = useCallback(
+    async (silentAuto = false) => {
+      if (eitaaAuth.status !== 'verified' || !eitaaAuth.initData) return;
+      if (!supportsEitaaWriteAccess()) {
+        if (!silentAuto) {
+          showToast('نسخه فعلی ایتا از درخواست مجوز ارسال پیام پشتیبانی نمی‌کند.', 'warning');
+        }
+        return;
+      }
+
+      if (!silentAuto) setRequestingWriteAccess(true);
+      try {
+        const decision = await requestEitaaWriteAccess();
+        if (decision === null) {
+          if (!silentAuto) {
+            showToast('دریافت مجوز ارسال پیام در این محیط انجام نشد.', 'warning');
+          }
+          return;
+        }
+
+        const res = await reportEitaaWriteAccess(eitaaAuth.initData, decision);
+        if (res.ok && res.messaging) {
+          eitaaAuth.setMessaging(res.messaging);
+        }
+
+        if (!silentAuto) {
+          if (decision && res.ok) {
+            haptic('success');
+            showToast('مجوز ارسال پیام خوش‌آمدگویی و یادآوری فعال شد.', 'success');
+          } else if (!decision) {
+            haptic('selection');
+            showToast('ارسال پیام‌های مستقیم غیرفعال ماند.', 'info');
+          } else {
+            haptic('error');
+            showToast('ثبت وضعیت مجوز پیام انجام نشد.', 'error');
+          }
+        }
+      } finally {
+        if (!silentAuto) setRequestingWriteAccess(false);
+      }
+    },
+    [eitaaAuth, haptic, showToast]
+  );
+
+  const handleToggleReminders = useCallback(
+    async (enabled: boolean) => {
+      if (eitaaAuth.status !== 'verified' || !eitaaAuth.initData) return;
+      if (!eitaaAuth.messaging?.configured) {
+        showToast('سرویس پیام‌رسانی هنوز روی سرور فعال نشده است.', 'warning');
+        return;
+      }
+
+      setUpdatingReminders(true);
+      try {
+        const res = await updateEitaaReminderPreference(eitaaAuth.initData, enabled);
+        if (res.ok && res.messaging) {
+          eitaaAuth.setMessaging(res.messaging);
+          haptic('selection');
+          showToast(
+            enabled ? 'یادآوری‌های دوره‌ای فعال شد.' : 'یادآوری‌های دوره‌ای غیرفعال شد.',
+            'success'
+          );
+
+          if (
+            enabled &&
+            res.messaging.writeAccessStatus !== 'granted' &&
+            supportsEitaaWriteAccess()
+          ) {
+            await handleRequestWriteAccess(false);
+          }
+        } else {
+          haptic('error');
+          showToast('ذخیره تنظیم یادآوری انجام نشد. لطفاً دوباره امتحان کنید.', 'error');
+        }
+      } finally {
+        setUpdatingReminders(false);
+      }
+    },
+    [eitaaAuth, haptic, showToast, handleRequestWriteAccess]
+  );
+
+  // Prompt once per session on first verified visit when write access is still unknown
+  useEffect(() => {
+    if (
+      verifiedUserId === null ||
+      !eitaaAuth.initData ||
+      !eitaaAuth.messaging?.configured ||
+      eitaaAuth.messaging.writeAccessStatus !== 'unknown' ||
+      !supportsEitaaWriteAccess()
+    ) {
+      return;
+    }
+    if (writePromptAttemptedRef.current === verifiedUserId) return;
+
+    const sessionKey = `kamhajmkon_write_prompt_${verifiedUserId}`;
+    try {
+      if (window.sessionStorage.getItem(sessionKey) === '1') return;
+      window.sessionStorage.setItem(sessionKey, '1');
+    } catch {
+      // Proceed guarded by ref if sessionStorage is unavailable
+    }
+
+    writePromptAttemptedRef.current = verifiedUserId;
+    void handleRequestWriteAccess(true);
+  }, [
+    verifiedUserId,
+    eitaaAuth.initData,
+    eitaaAuth.messaging?.configured,
+    eitaaAuth.messaging?.writeAccessStatus,
+    handleRequestWriteAccess,
+  ]);
+
   // Load first page of archive metadata, summary stats, and real storage quota
   useEffect(() => {
     let cancelled = false;
@@ -371,15 +480,25 @@ export function CompressorApp() {
     window.scrollTo({ top: 0, behavior: 'auto' });
   }, []);
 
+  const completedItems = useMemo(
+    () => items.filter((it) => it.status === 'done' && it.result),
+    [items]
+  );
+
+  const isDownloadPage =
+    activeTab === 'compress' && showResultPage && completedItems.length > 0;
+
   // Eitaa BackButton stack:
-  // ConfirmDialogs -> CompareModal -> HistoryDetailModal -> Sub-tabs -> Root (hidden)
+  // ConfirmDialogs -> FormatPickerModal -> CompareModal -> HistoryDetailModal -> DownloadView -> Sub-tabs -> Root (hidden)
   const canGoBack =
     confirmClearOpen ||
     confirmResetOpen ||
     confirmClearHistoryOpen ||
+    formatModalOpen ||
     compareItemId !== null ||
     historyCompareItem !== null ||
     selectedHistoryEntry !== null ||
+    isDownloadPage ||
     activeTab !== 'compress';
 
   const handleBack = useCallback(() => {
@@ -395,6 +514,10 @@ export function CompressorApp() {
       setConfirmClearHistoryOpen(false);
       return;
     }
+    if (formatModalOpen) {
+      setFormatModalOpen(false);
+      return;
+    }
     if (historyCompareItem !== null) {
       closeHistoryCompare();
       return;
@@ -407,6 +530,11 @@ export function CompressorApp() {
       setSelectedHistoryEntry(null);
       return;
     }
+    if (isDownloadPage) {
+      setShowResultPage(false);
+      window.scrollTo({ top: 0, behavior: 'auto' });
+      return;
+    }
     if (activeTab !== 'compress') {
       handleSelectTab('compress');
     }
@@ -414,10 +542,12 @@ export function CompressorApp() {
     confirmClearOpen,
     confirmResetOpen,
     confirmClearHistoryOpen,
+    formatModalOpen,
     historyCompareItem,
     closeHistoryCompare,
     compareItemId,
     selectedHistoryEntry,
+    isDownloadPage,
     activeTab,
     handleSelectTab,
   ]);
@@ -484,6 +614,7 @@ export function CompressorApp() {
 
     let successCount = 0;
     let failedCount = 0;
+    let firstErrorMessage: string | null = null;
     let anyMetadataOnly = false;
     let anyCompressedOnly = false;
     let latestQuota: StorageQuotaInfo | undefined;
@@ -569,6 +700,7 @@ export function CompressorApp() {
         failedCount += 1;
         const message =
           err instanceof Error && err.message ? err.message : 'خطا در فشرده‌سازی تصویر';
+        if (!firstErrorMessage) firstErrorMessage = message;
         if (runTokenRef.current === token) {
           setItems((prev) =>
             prev.map((it) =>
@@ -603,6 +735,19 @@ export function CompressorApp() {
       setIsProcessing(false);
 
       if (successCount > 0) {
+        if (
+          eitaaAuth.status === 'verified' &&
+          eitaaAuth.initData &&
+          eitaaAuth.messaging?.configured
+        ) {
+          void reportEitaaUserActivity(eitaaAuth.initData, 'compression').then((res) => {
+            if (res.ok && res.messaging) {
+              eitaaAuth.setMessaging(res.messaging);
+            }
+          });
+        }
+        setShowResultPage(true);
+        window.scrollTo({ top: 0, behavior: 'auto' });
         haptic(
           failedCount > 0 || anyMetadataOnly || latestQuota?.nearLimit
             ? 'warning'
@@ -640,10 +785,13 @@ export function CompressorApp() {
         }
       } else {
         haptic('error');
-        showToast('فشرده‌سازی انجام نشد. لطفاً تصویر دیگری امتحان کنید.', 'error');
+        showToast(
+          firstErrorMessage ?? 'فشرده‌سازی انجام نشد. لطفاً تصویر دیگری امتحان کنید.',
+          'error'
+        );
       }
     }
-  }, [format, compressionLevel, defaults, historyScopeKey, haptic, showToast]);
+  }, [format, compressionLevel, defaults, historyScopeKey, haptic, showToast, eitaaAuth]);
 
   const handleRemoveItem = useCallback(
     (id: string) => {
@@ -651,7 +799,11 @@ export function CompressorApp() {
       setItems((prev) => {
         const target = prev.find((it) => it.id === id);
         if (target) revokeItemUrls(target);
-        return prev.filter((it) => it.id !== id);
+        const next = prev.filter((it) => it.id !== id);
+        if (!next.some((it) => it.status === 'done' && it.result)) {
+          setShowResultPage(false);
+        }
+        return next;
       });
       setCompareItemId((curr) => (curr === id ? null : curr));
     },
@@ -664,6 +816,7 @@ export function CompressorApp() {
       revokeItemUrls(item);
     }
     setItems([]);
+    setShowResultPage(false);
     setCompareItemId(null);
     setConfirmClearOpen(false);
     setIsProcessing(false);
@@ -928,10 +1081,6 @@ export function CompressorApp() {
     [haptic, showToast]
   );
 
-  const completedItems = useMemo(
-    () => items.filter((it) => it.status === 'done' && it.result),
-    [items]
-  );
 
   const totals = useMemo(() => {
     const originalTotal = completedItems.reduce((sum, it) => sum + it.originalSize, 0);
@@ -990,22 +1139,20 @@ export function CompressorApp() {
     }
   }, [closeHistoryCompare]);
 
-  const singleResultItem = completedItems.length === 1 ? completedItems[0] : null;
   const levelLabel = getCompressionLevelLabel(compressionLevel);
 
-  const headerStatus =
-    eitaaAuth.status === 'verified' && eitaaAuth.user ? (
-      <Badge variant="accent" className="hidden sm:inline-flex max-w-[140px] truncate">
-        {eitaaAuth.user.firstName}
-      </Badge>
-    ) : undefined;
+  const handleBackFromDownload = useCallback(() => {
+    setShowResultPage(false);
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  }, []);
 
   return (
     <AppShell<AppTab>
-      title="کم‌حجم کن!"
-      logo={<AppLogo size="sm" />}
-      onBrandClick={() => handleSelectTab('compress')}
-      headerStatus={headerStatus}
+      title={isDownloadPage ? 'دریافت تصویر' : 'کم‌حجم کن!'}
+      logo={isDownloadPage ? undefined : <AppLogo size="sm" />}
+      onBrandClick={isDownloadPage ? undefined : () => handleSelectTab('compress')}
+      onBack={isDownloadPage ? handleBackFromDownload : undefined}
+      backLabel="بازگشت به آپلود"
       headerActions={<ThemeToggle theme={theme} onToggle={toggleTheme} />}
       navAriaLabel="ناوبری اصلی کم‌حجم کن!"
       activeNavId={activeTab}
@@ -1069,7 +1216,7 @@ export function CompressorApp() {
       <input
         ref={fileInputRef}
         type="file"
-        accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
+        accept="image/jpeg,image/png,image/webp,image/avif,.jpg,.jpeg,.png,.webp,.avif"
         multiple
         className="sr-only"
         onChange={(e) => {
@@ -1087,6 +1234,8 @@ export function CompressorApp() {
           onChangeHaptic={(hapticEnabled) =>
             handleChangeDefaults({ ...defaults, hapticEnabled })
           }
+          requestingWriteAccess={requestingWriteAccess}
+          onRequestWriteAccess={() => void handleRequestWriteAccess(false)}
         />
       ) : activeTab === 'history' ? (
         <HistoryView
@@ -1113,6 +1262,11 @@ export function CompressorApp() {
           defaults={defaults}
           onChangeDefaults={handleChangeDefaults}
           onRequestReset={() => setConfirmResetOpen(true)}
+          eitaaAuth={eitaaAuth}
+          updatingReminders={updatingReminders}
+          onToggleReminders={(enabled) => void handleToggleReminders(enabled)}
+          requestingWriteAccess={requestingWriteAccess}
+          onRequestWriteAccess={() => void handleRequestWriteAccess(false)}
         />
       ) : items.length === 0 ? (
         <DropZone
@@ -1121,13 +1275,27 @@ export function CompressorApp() {
             eitaaAuth.status === 'verified' ? eitaaAuth.user?.firstName : undefined
           }
         />
+      ) : isDownloadPage ? (
+        <DownloadView
+          items={items}
+          completedItems={completedItems}
+          totals={totals}
+          isZipping={isZipping}
+          onDownloadItem={handleDownloadItem}
+          onDownloadAll={() => void handleDownloadAll()}
+          onCompare={(itemId) => setCompareItemId(itemId)}
+          onRemoveItem={handleRemoveItem}
+          onBackToUpload={handleBackFromDownload}
+          onNewUpload={handleClearAll}
+          onOpenHistory={() => handleSelectTab('history')}
+        />
       ) : (
-        /* Single unified Compress workflow — no separate post-compression page */
-        <div className="max-w-lg mx-auto space-y-2.5 animate-view-enter pb-2">
-          <GlassCard padding="sm" radius="3xl" className="sm:p-5 space-y-3.5">
+        /* Upload & compression settings view — navigates to standalone DownloadView on completion */
+        <div className="max-w-lg mx-auto space-y-2 animate-view-enter pb-1">
+          <GlassCard padding="sm" radius="3xl" className="p-3.5 sm:p-4.5 space-y-2.5 sm:space-y-3">
             {items.length === 1 ? (
-              <div className="flex items-center gap-3">
-                <div className="w-15 h-15 sm:w-16 sm:h-16 rounded-xl overflow-hidden shrink-0 compare-checkerboard border glass-divider">
+              <div className="flex items-center gap-2.5 sm:gap-3">
+                <div className="w-13 h-13 sm:w-14 sm:h-14 rounded-xl overflow-hidden shrink-0 compare-checkerboard border glass-divider">
                   <img
                     src={items[0].result?.url ?? items[0].originalUrl}
                     alt={items[0].originalName}
@@ -1141,32 +1309,34 @@ export function CompressorApp() {
                   >
                     {items[0].originalName}
                   </div>
-                  <div className="text-[11px] text-theme-muted mt-0.5 tabular-nums">
-                    {formatFileSize(items[0].originalSize)} •{' '}
-                    {mimeToShortLabel(items[0].originalMime)} •{' '}
-                    {toPersianDigits(items[0].originalWidth)}×
-                    {toPersianDigits(items[0].originalHeight)}
+                  <div className="flex items-center gap-x-2.5 gap-y-0.5 flex-wrap mt-0.5">
+                    <span className="text-[11px] text-theme-muted tabular-nums">
+                      {formatFileSize(items[0].originalSize)} •{' '}
+                      {mimeToShortLabel(items[0].originalMime)} •{' '}
+                      {toPersianDigits(items[0].originalWidth)}×
+                      {toPersianDigits(items[0].originalHeight)}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      className="text-[11px] font-bold text-theme-accent hover:underline cursor-pointer"
+                    >
+                      افزودن تصویر
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => fileInputRef.current?.click()}
-                    className="text-[11px] font-bold text-theme-accent hover:underline mt-1 cursor-pointer"
-                  >
-                    افزودن تصویر دیگر
-                  </button>
                 </div>
                 <Button
                   variant="icon"
                   size="sm"
                   aria-label="حذف تصویر"
                   onClick={() => handleRemoveItem(items[0].id)}
-                  className="text-theme-muted hover:text-rose-500 self-start"
+                  className="text-theme-muted hover:text-rose-500 self-center"
                 >
                   <X className="w-4 h-4" />
                 </Button>
               </div>
             ) : (
-              <div className="space-y-2">
+              <div className="space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[11px] sm:text-xs font-bold text-theme-primary tabular-nums">
                     {toPersianDigits(items.length)} تصویر •{' '}
@@ -1181,11 +1351,11 @@ export function CompressorApp() {
                   </button>
                 </div>
 
-                <div className="flex items-center gap-2 overflow-x-auto pb-0.5">
+                <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
                   {items.map((item) => (
                     <div
                       key={item.id}
-                      className="relative w-13 h-13 rounded-xl overflow-hidden shrink-0 compare-checkerboard border glass-divider"
+                      className="relative w-12 h-12 rounded-xl overflow-hidden shrink-0 compare-checkerboard border glass-divider"
                     >
                       <img
                         src={item.result?.url ?? item.originalUrl}
@@ -1206,7 +1376,7 @@ export function CompressorApp() {
                     type="button"
                     aria-label="افزودن تصویر"
                     onClick={() => fileInputRef.current?.click()}
-                    className="w-13 h-13 rounded-xl shrink-0 glass-subtle border-dashed flex items-center justify-center text-theme-secondary hover:text-theme-primary cursor-pointer"
+                    className="w-12 h-12 rounded-xl shrink-0 glass-subtle border-dashed flex items-center justify-center text-theme-secondary hover:text-theme-primary cursor-pointer"
                   >
                     <Plus className="w-4 h-4" />
                   </button>
@@ -1214,25 +1384,19 @@ export function CompressorApp() {
               </div>
             )}
 
-            {/* Basic Smart Controls */}
-            <div className="border-t glass-divider pt-3 space-y-3.5">
-              <div className="space-y-1.5">
-                <div className="text-xs font-semibold text-theme-secondary">فرمت خروجی</div>
-                <SegmentedControl<OutputFormatOption>
-                  ariaLabel="انتخاب فرمت خروجی"
-                  size="sm"
-                  options={FORMAT_OPTIONS}
-                  value={format}
-                  onChange={setFormat}
-                />
-                {format === 'auto' && (
-                  <p className="text-[11px] text-theme-muted leading-5">
-                    انتخاب خودکار بهترین فرمت (AVIF، WebP، JPEG یا PNG) متناسب با تصویر.
-                  </p>
-                )}
-              </div>
+            {/* Essential Smart Controls */}
+            <div className="border-t glass-divider pt-2.5 space-y-2.5">
+              <OutputFormatSelector
+                compact
+                value={format}
+                onChange={setFormat}
+                hasPotentialAlphaImages={items.some((it) => it.originalMime !== 'image/jpeg')}
+                modalOpen={formatModalOpen}
+                onModalOpenChange={setFormatModalOpen}
+              />
 
               <RangeSlider
+                compact
                 label="میزان فشرده‌سازی"
                 value={compressionLevel}
                 min={0}
@@ -1242,21 +1406,12 @@ export function CompressorApp() {
                 startLabel="ملایم (۰٪)"
                 endLabel="حداکثر (۱۰۰٪)"
                 onChange={setCompressionLevel}
-                hint={
-                  compressionLevel < 30
-                    ? 'اولویت با حفظ حداکثری جزئیات تصویر.'
-                    : compressionLevel < 70
-                    ? 'تعادل مناسب بین کاهش حجم و کیفیت بصری.'
-                    : compressionLevel < 90
-                    ? 'تلاش قوی برای کاهش حجم با حفظ خوانایی.'
-                    : 'حداکثر تلاش برای کمترین حجم فایل.'
-                }
               />
             </div>
 
             {defaults.resizeEnabled &&
               (defaults.defaultWidth !== null || defaults.defaultHeight !== null) && (
-                <div className="flex items-center justify-between gap-2 text-[11px] text-theme-secondary glass-subtle rounded-xl px-3 py-1.5">
+                <div className="flex items-center justify-between gap-2 text-[11px] text-theme-secondary glass-subtle rounded-xl px-2.5 py-1">
                   <span>تغییر اندازه فعال</span>
                   <span className="font-bold text-theme-accent tabular-nums">
                     {defaults.defaultWidth ? toPersianDigits(defaults.defaultWidth) : 'خودکار'}
@@ -1278,134 +1433,26 @@ export function CompressorApp() {
                 ? 'در حال فشرده‌سازی...'
                 : items.length > 1
                 ? `فشرده‌سازی ${toPersianDigits(items.length)} تصویر`
-                : 'فشرده‌سازی'}
+                : 'فشرده‌سازی تصویر'}
             </Button>
 
-            {/* Inline Result Summary — stays right in the Compress view */}
             {completedItems.length > 0 && !isProcessing && (
-              <div className="border-t glass-divider pt-3 space-y-2.5 animate-view-enter">
-                <div className="flex items-center justify-between gap-2 flex-wrap">
-                  <div className="flex items-center gap-1.5 text-xs font-extrabold text-theme-primary">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
-                    <span>
-                      {completedItems.length === 1
-                        ? 'ذخیره‌شده در تاریخچه'
-                        : `${toPersianDigits(completedItems.length)} تصویر در تاریخچه ذخیره شد`}
-                    </span>
-                  </div>
-                  <Badge
-                    variant={
-                      singleResultItem?.result?.keptOriginal || totals.savedBytes === 0
-                        ? 'neutral'
-                        : totals.savedBytes < 0
-                        ? 'warning'
-                        : 'success'
-                    }
-                  >
-                    {singleResultItem?.result?.keptOriginal
-                      ? 'حفظ نسخه اصلی'
-                      : formatSavingsPercent(totals.savedPercent)}
-                  </Badge>
-                </div>
-
-                <div className="flex items-center justify-between gap-2 flex-wrap text-xs glass-subtle rounded-xl px-3 py-2 tabular-nums">
-                  <div className="flex items-center gap-1.5 font-extrabold text-theme-primary">
-                    <span className="text-theme-muted line-through font-semibold">
-                      {formatFileSize(totals.originalTotal)}
-                    </span>
-                    <ArrowLeft className="w-3.5 h-3.5 text-theme-muted shrink-0" />
-                    <span className="text-theme-accent">
-                      {formatFileSize(totals.compressedTotal)}
-                    </span>
-                  </div>
-                  {singleResultItem?.result && (
-                    <span className="text-[11px] text-theme-muted">
-                      {mimeToShortLabel(singleResultItem.result.mimeType)} •{' '}
-                      {toPersianDigits(singleResultItem.result.width)}×
-                      {toPersianDigits(singleResultItem.result.height)}
-                    </span>
-                  )}
-                </div>
-
-                {singleResultItem?.result?.strategyNote && (
-                  <p className="text-[11px] text-theme-secondary leading-5">
-                    {singleResultItem.result.strategyNote}
-                  </p>
-                )}
-
-                <div className="flex flex-wrap gap-2">
-                  {singleResultItem?.result ? (
-                    <>
-                      <Button
-                        variant="confirm"
-                        size="sm"
-                        className="flex-1 min-w-[110px]"
-                        leadingIcon={<Download className="w-3.5 h-3.5" />}
-                        onClick={() => handleDownloadItem(singleResultItem)}
-                      >
-                        دانلود
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        leadingIcon={<Eye className="w-3.5 h-3.5" />}
-                        onClick={() => setCompareItemId(singleResultItem.id)}
-                      >
-                        مقایسه
-                      </Button>
-                    </>
-                  ) : (
-                    <Button
-                      variant="confirm"
-                      size="sm"
-                      className="flex-1 min-w-[130px]"
-                      loading={isZipping}
-                      leadingIcon={<Archive className="w-3.5 h-3.5" />}
-                      onClick={() => void handleDownloadAll()}
-                    >
-                      دانلود همه (ZIP)
-                    </Button>
-                  )}
-
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    leadingIcon={<History className="w-3.5 h-3.5" />}
-                    onClick={() => handleSelectTab('history')}
-                  >
-                    تاریخچه
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    leadingIcon={<ImagePlus className="w-3.5 h-3.5" />}
-                    onClick={handleClearAll}
-                  >
-                    جدید
-                  </Button>
-                </div>
-              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowResultPage(true);
+                  window.scrollTo({ top: 0, behavior: 'auto' });
+                }}
+                className="w-full glass-subtle rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs font-bold text-theme-accent hover:brightness-105 transition-all cursor-pointer"
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <Download className="w-3.5 h-3.5 shrink-0" />
+                  <span>مشاهده صفحه دانلود و دریافت تصویر</span>
+                </span>
+                <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
+              </button>
             )}
           </GlassCard>
-
-          {/* When multiple images have been processed, show inline per-item actions */}
-          {items.length > 1 && completedItems.length > 0 && !isProcessing && (
-            <div className="space-y-2">
-              {items.map((item) => (
-                <ImageQueueItemCard
-                  key={item.id}
-                  item={item}
-                  selected={false}
-                  onSelect={() => {
-                    if (item.result) setCompareItemId(item.id);
-                  }}
-                  onCompare={() => setCompareItemId(item.id)}
-                  onDownload={() => handleDownloadItem(item)}
-                  onRemove={() => handleRemoveItem(item.id)}
-                />
-              ))}
-            </div>
-          )}
 
           <button
             type="button"

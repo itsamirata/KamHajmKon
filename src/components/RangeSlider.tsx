@@ -16,6 +16,7 @@ export interface RangeSliderProps {
   endLabel?: string;
   disabled?: boolean;
   hint?: string;
+  compact?: boolean;
   onChange: (value: number) => void;
   className?: string;
 }
@@ -36,6 +37,7 @@ export function RangeSlider({
   endLabel,
   disabled = false,
   hint,
+  compact = false,
   onChange,
   className,
 }: RangeSliderProps) {
@@ -45,7 +47,7 @@ export function RangeSlider({
 
   return (
     <div className={cn('w-full', className)}>
-      <div className="flex items-center justify-between gap-3 mb-1.5">
+      <div className={cn('flex items-center justify-between gap-3', compact ? 'mb-0.5' : 'mb-1.5')}>
         <label htmlFor={id} className="text-xs sm:text-sm font-bold text-theme-primary">
           {label}
         </label>
@@ -54,7 +56,7 @@ export function RangeSlider({
         </span>
       </div>
 
-      <div className="py-1.5">
+      <div className={compact ? 'py-0.5' : 'py-1.5'}>
         <input
           id={id}
           type="range"
@@ -73,7 +75,10 @@ export function RangeSlider({
       {(startLabel || endLabel) && (
         <div
           dir="ltr"
-          className="flex items-center justify-between text-[10.5px] sm:text-[11px] font-medium text-theme-muted mt-0.5"
+          className={cn(
+            'flex items-center justify-between text-[10.5px] sm:text-[11px] font-medium text-theme-muted',
+            compact ? 'mt-0' : 'mt-0.5'
+          )}
         >
           <span>{startLabel}</span>
           <span>{endLabel}</span>
