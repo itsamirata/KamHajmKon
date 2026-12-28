@@ -98,21 +98,19 @@ export function AccountView({
                 </span>
               </div>
 
-              {eitaaAuth.messaging?.configured && (
-                <div className="border-t glass-divider pt-3 flex items-center justify-between gap-3 flex-wrap">
-                  <div className="flex items-center gap-2 text-xs text-theme-secondary">
-                    <Bell className="w-4 h-4 text-theme-accent shrink-0" />
-                    <span>
-                      {eitaaAuth.messaging.writeAccessStatus === 'granted'
-                        ? 'مجوز ارسال پیام خوش‌آمدگویی و یادآوری فعال است.'
-                        : eitaaAuth.messaging.writeAccessStatus === 'denied' ||
-                          eitaaAuth.messaging.writeAccessStatus === 'revoked'
-                        ? 'مجوز ارسال پیام غیرفعال است.'
-                        : 'مجوز ارسال پیام هنوز تأیید نشده است.'}
-                    </span>
-                  </div>
-                  {eitaaAuth.messaging.writeAccessStatus !== 'granted' &&
-                    supportsEitaaWriteAccess() && (
+              {eitaaAuth.messaging?.configured &&
+                eitaaAuth.messaging.writeAccessStatus !== 'granted' && (
+                  <div className="border-t glass-divider pt-3 flex items-center justify-between gap-3 flex-wrap">
+                    <div className="flex items-center gap-2 text-xs text-theme-secondary">
+                      <Bell className="w-4 h-4 text-theme-accent shrink-0" />
+                      <span>
+                        {eitaaAuth.messaging.writeAccessStatus === 'denied' ||
+                        eitaaAuth.messaging.writeAccessStatus === 'revoked'
+                          ? 'مجوز ارسال پیام غیرفعال است.'
+                          : 'مجوز ارسال پیام هنوز تأیید نشده است.'}
+                      </span>
+                    </div>
+                    {supportsEitaaWriteAccess() && (
                       <Button
                         variant="ghost"
                         size="sm"
@@ -124,8 +122,8 @@ export function AccountView({
                           : 'فعال‌سازی دوباره'}
                       </Button>
                     )}
-                </div>
-              )}
+                  </div>
+                )}
             </div>
           )}
 
