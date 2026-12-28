@@ -8,7 +8,28 @@ import {
   signEitaaInitDataWebCrypto,
   verifyEitaaInitDataWebCrypto,
 } from '../worker/src/eitaaAuth.ts';
-import worker, { parseAllowedOrigins } from '../worker/src/index.ts';
+import worker, {
+  handleWorkerRequest,
+  parseAllowedOrigins,
+} from '../worker/src/index.ts';
+import {
+  computeNextReminderDelaySeconds,
+  computeRetryBackoffSeconds,
+  MAX_REMINDER_INTERVAL_SEC,
+  MIN_REMINDER_INTERVAL_SEC,
+  type EitaaUserRow,
+} from '../worker/src/db.ts';
+import {
+  classifyEitaaSendError,
+  sanitizeRecipientName,
+  sendEitaaDirectMessage,
+} from '../worker/src/eitaaMessaging.ts';
+import {
+  formatReminderMessage,
+  formatWelcomeMessage,
+} from '../worker/src/messages/index.ts';
+import { processScheduledMessages } from '../worker/src/reminders.ts';
+import type { D1Database, D1PreparedStatement, D1Result } from '../worker/src/types.ts';
 import {
   computeTargetDimensions,
   getSupportedExplicitFormats,
@@ -720,13 +741,21 @@ async function runTests() {
   );
   assert.equal(healthOk.status, 200);
   assert.equal(healthOk.headers.get('Access-Control-Allow-Origin'), 'https://user.github.io');
-  assert.deepEqual(await healthOk.json(), { ok: true, eitaaAuthConfigured: true });
+  assert.deepEqual(await healthOk.json(), {
+    ok: true,
+    eitaaAuthConfigured: true,
+    messagingConfigured: false,
+  });
 
   const healthUnconf = await worker.fetch(
     new Request('https://api.example.workers.dev/api/health'),
     { ALLOWED_ORIGINS: 'https://user.github.io' }
   );
-  assert.deepEqual(await healthUnconf.json(), { ok: true, eitaaAuthConfigured: false });
+  assert.deepEqual(await healthUnconf.json(), {
+    ok: true,
+    eitaaAuthConfigured: false,
+    messagingConfigured: false,
+  });
 
   // OPTIONS preflight allowed vs disallowed
   const preflightOk = await worker.fetch(
@@ -835,7 +864,650 @@ async function runTests() {
   );
   assert.equal(notFound.status, 404);
 
-  console.log('ALL SMART ENGINE, AUTH, ACCOUNT, ARCHIVE V2, WORKER & UTILITY TESTS PASSED');
+  // 13. Eitaa messaging templates, sanitization, timing, error classification, and D1 flows
+  // 13a. allows_write_to_pm extraction in verifyEitaaInitDataWebCrypto
+  const initWithWriteTrue = await signEitaaInitDataWebCrypto(
+    {
+      auth_date: String(nowReal - 5),
+      user: JSON.stringify({ id: 444555, first_name: 'مریم', allows_write_to_pm: true }),
+    },
+    botToken
+  );
+  const parsedTrue = await verifyEitaaInitDataWebCrypto(initWithWriteTrue, botToken, {
+    nowUnixSeconds: nowReal,
+  });
+  assert.equal(parsedTrue.isValid, true);
+  if (parsedTrue.isValid) {
+    assert.equal(parsedTrue.user.allowsWriteToPm, true);
+  }
+
+  const initWithWriteFalse = await signEitaaInitDataWebCrypto(
+    {
+      auth_date: String(nowReal - 5),
+      user: JSON.stringify({ id: 444555, first_name: 'مریم', allows_write_to_pm: false }),
+    },
+    botToken
+  );
+  const parsedFalse = await verifyEitaaInitDataWebCrypto(initWithWriteFalse, botToken, {
+    nowUnixSeconds: nowReal,
+  });
+  assert.equal(parsedFalse.isValid, true);
+  if (parsedFalse.isValid) {
+    assert.equal(parsedFalse.user.allowsWriteToPm, false);
+  }
+
+  // 13b. Sanitization & centralized templates
+  assert.equal(sanitizeRecipientName('  علی\n**مدیر** `[test]`  '), 'علی مدیر test');
+  assert.ok(formatWelcomeMessage('علی').includes('علی'));
+  assert.ok(!formatWelcomeMessage('').includes('undefined'));
+  assert.ok(formatReminderMessage(1, 'سارا').includes('سارا'));
+  assert.notEqual(formatReminderMessage(1, 'سارا'), formatReminderMessage(2, 'سارا'));
+  assert.notEqual(formatReminderMessage(2, 'سارا'), formatReminderMessage(3, 'سارا'));
+
+  // 13c. Variable 48-72h interval bounds and exponential backoff
+  assert.equal(computeNextReminderDelaySeconds(() => 0), MIN_REMINDER_INTERVAL_SEC);
+  assert.equal(computeNextReminderDelaySeconds(() => 1), MAX_REMINDER_INTERVAL_SEC);
+  const midDelay = computeNextReminderDelaySeconds(() => 0.5);
+  assert.ok(midDelay > MIN_REMINDER_INTERVAL_SEC && midDelay < MAX_REMINDER_INTERVAL_SEC);
+  assert.ok(computeRetryBackoffSeconds(2, 'transient') > computeRetryBackoffSeconds(1, 'transient'));
+  assert.equal(computeRetryBackoffSeconds(10, 'rate_or_credit'), 24 * 3600);
+
+  // 13d. Error classification & SSRF endpoint allowlist
+  assert.equal(classifyEitaaSendError(403, 'bot was blocked by the user').kind, 'permanent_permission');
+  assert.equal(classifyEitaaSendError(429, 'too many requests').kind, 'retryable_rate_or_credit');
+  assert.equal(classifyEitaaSendError(200, 'اعتبار کافی نیست').kind, 'retryable_rate_or_credit');
+  assert.equal(classifyEitaaSendError(500, 'server error').kind, 'retryable_transient');
+  const blockedUrlRes = await sendEitaaDirectMessage({
+    botToken,
+    chatId: '12345',
+    text: 'hello',
+    endpointUrl: 'https://evil.example.com/api/app/sendMessage',
+  });
+  assert.equal(blockedUrlRes.ok, false);
+  if (!blockedUrlRes.ok) assert.equal(blockedUrlRes.errorCode, 'invalid_endpoint');
+
+  const invalidChatRes = await sendEitaaDirectMessage({
+    botToken,
+    chatId: 'abc-123',
+    text: 'hello',
+  });
+  assert.equal(invalidChatRes.ok, false);
+  if (!invalidChatRes.ok) assert.equal(invalidChatRes.errorCode, 'invalid_chat_id');
+
+  // 13e. In-memory D1 mock verifying real SQL flows, atomic claims, welcome once, 48-72h cadence, activity reset, max 3 cap, and revocation
+  function createMockD1() {
+    const users = new Map<string, EitaaUserRow>();
+    const events = new Map<string, Record<string, unknown>>();
+
+    function makeStmt(query: string, boundValues: unknown[] = []): D1PreparedStatement {
+      const normalized = query.replace(/\s+/g, ' ').trim();
+      return {
+        bind(...values: unknown[]) {
+          return makeStmt(query, values);
+        },
+        async first<T>() {
+          const res = await this.all<T>();
+          return res.results[0] ?? null;
+        },
+        async all<T>(): Promise<D1Result<T>> {
+          if (normalized.startsWith('SELECT * FROM eitaa_users WHERE eitaa_user_id = ? AND welcome_claim_token = ?')) {
+            const row = users.get(String(boundValues[0]));
+            return {
+              success: true,
+              meta: {},
+              results: row && row.welcome_claim_token === boundValues[1] ? ([{ ...row }] as T[]) : [],
+            };
+          }
+          if (normalized.startsWith('SELECT * FROM eitaa_users WHERE eitaa_user_id = ? AND reminder_claim_token = ?')) {
+            const row = users.get(String(boundValues[0]));
+            return {
+              success: true,
+              meta: {},
+              results: row && row.reminder_claim_token === boundValues[1] ? ([{ ...row }] as T[]) : [],
+            };
+          }
+          if (normalized.startsWith('SELECT * FROM eitaa_users WHERE eitaa_user_id = ?') || normalized.startsWith('SELECT eitaa_user_id FROM eitaa_users WHERE eitaa_user_id = ?')) {
+            const row = users.get(String(boundValues[0]));
+            return {
+              success: true,
+              meta: {},
+              results: row ? ([{ ...row }] as T[]) : [],
+            };
+          }
+          if (normalized.includes('FROM eitaa_users WHERE write_access_status = \'granted\' AND welcome_sent_at IS NULL')) {
+            const [maxAttempts, now] = boundValues as [number, number];
+            const out = Array.from(users.values())
+              .filter(
+                (u) =>
+                  u.write_access_status === 'granted' &&
+                  u.welcome_sent_at === null &&
+                  u.welcome_attempts < maxAttempts &&
+                  (u.welcome_status === 'pending' ||
+                    u.welcome_status === 'failed' ||
+                    (u.welcome_status === 'sending' &&
+                      (u.welcome_claim_until === null || u.welcome_claim_until < now)))
+              )
+              .map((u) => ({ eitaa_user_id: u.eitaa_user_id }));
+            return { success: true, meta: {}, results: out as T[] };
+          }
+          if (normalized.includes('FROM eitaa_users WHERE reminders_enabled = 1 AND write_access_status = \'granted\'')) {
+            const [maxCount, now, minInactiveBefore, , , maxAttempts] = boundValues as number[];
+            const out = Array.from(users.values())
+              .filter(
+                (u) =>
+                  u.reminders_enabled === 1 &&
+                  u.write_access_status === 'granted' &&
+                  u.reminder_count < maxCount &&
+                  u.next_reminder_at !== null &&
+                  u.next_reminder_at <= now &&
+                  u.last_activity_at <= minInactiveBefore &&
+                  (u.reminder_next_retry_at === null || u.reminder_next_retry_at <= now) &&
+                  (u.reminder_claim_until === null || u.reminder_claim_until < now) &&
+                  u.reminder_attempts < maxAttempts
+              )
+              .map((u) => ({ eitaa_user_id: u.eitaa_user_id }));
+            return { success: true, meta: {}, results: out as T[] };
+          }
+          throw new Error(`Unhandled SELECT in mock D1: ${normalized}`);
+        },
+        async run<T>(): Promise<D1Result<T>> {
+          if (normalized.startsWith('INSERT INTO eitaa_users')) {
+            const [
+              userId, firstName, lastName, username, languageCode,
+              writeAccessStatus, writeAccessSource, writeAccessUpdatedAt,
+              lastActivityAt, nextReminderAt, createdAt, updatedAt,
+            ] = boundValues;
+            const id = String(userId);
+            if (users.has(id)) return { success: true, meta: { changes: 0 }, results: [] };
+            users.set(id, {
+              eitaa_user_id: id,
+              first_name: String(firstName),
+              last_name: lastName as string | null,
+              username: username as string | null,
+              language_code: languageCode as string | null,
+              write_access_status: writeAccessStatus as EitaaUserRow['write_access_status'],
+              write_access_source: String(writeAccessSource),
+              write_access_updated_at: writeAccessUpdatedAt as number | null,
+              reminders_enabled: 1,
+              welcome_status: 'pending',
+              welcome_sent_at: null,
+              welcome_attempts: 0,
+              welcome_claim_token: null,
+              welcome_claim_until: null,
+              welcome_last_error: null,
+              last_activity_at: Number(lastActivityAt),
+              activity_source: 'open',
+              reminder_count: 0,
+              next_reminder_at: nextReminderAt as number | null,
+              last_reminder_sent_at: null,
+              reminder_claim_token: null,
+              reminder_claim_until: null,
+              reminder_attempts: 0,
+              reminder_last_error: null,
+              reminder_next_retry_at: null,
+              created_at: Number(createdAt),
+              updated_at: Number(updatedAt),
+            });
+            return { success: true, meta: { changes: 1 }, results: [] };
+          }
+          if (normalized.startsWith('INSERT INTO messaging_events')) {
+            const [userId, eventType, idempotencyKey, status, errorCode, attemptNumber, createdAt] =
+              boundValues;
+            events.set(String(idempotencyKey), {
+              eitaa_user_id: userId,
+              event_type: eventType,
+              idempotency_key: idempotencyKey,
+              status,
+              error_code: errorCode,
+              attempt_number: attemptNumber,
+              created_at: createdAt,
+            });
+            return { success: true, meta: { changes: 1 }, results: [] };
+          }
+          if (normalized.startsWith("UPDATE eitaa_users SET welcome_status = 'sending'")) {
+            const [claimToken, claimUntil, now, userId, maxAttempts] = boundValues as [
+              string, number, number, string, number
+            ];
+            const row = users.get(userId);
+            if (
+              !row ||
+              row.write_access_status !== 'granted' ||
+              row.welcome_sent_at !== null ||
+              row.welcome_attempts >= maxAttempts ||
+              !(
+                row.welcome_status === 'pending' ||
+                row.welcome_status === 'failed' ||
+                (row.welcome_status === 'sending' &&
+                  (row.welcome_claim_until === null || row.welcome_claim_until < now))
+              )
+            ) {
+              return { success: true, meta: { changes: 0 }, results: [] };
+            }
+            row.welcome_status = 'sending';
+            row.welcome_claim_token = claimToken;
+            row.welcome_claim_until = claimUntil;
+            row.welcome_attempts += 1;
+            row.updated_at = now;
+            return { success: true, meta: { changes: 1 }, results: [] };
+          }
+          if (normalized.startsWith("UPDATE eitaa_users SET welcome_status = 'sent'")) {
+            const [now, , userId, claimToken] = boundValues as [number, number, string, string];
+            const row = users.get(userId);
+            if (!row || row.welcome_claim_token !== claimToken) {
+              return { success: true, meta: { changes: 0 }, results: [] };
+            }
+            row.welcome_status = 'sent';
+            row.welcome_sent_at = now;
+            row.welcome_claim_token = null;
+            row.welcome_claim_until = null;
+            row.welcome_last_error = null;
+            row.updated_at = now;
+            return { success: true, meta: { changes: 1 }, results: [] };
+          }
+          if (normalized.startsWith("UPDATE eitaa_users SET welcome_status = 'failed'")) {
+            const [errCode, revoke, , now, , , userId, claimToken] = boundValues as [
+              string, number, number, number, number, number, string, string
+            ];
+            const row = users.get(userId);
+            if (!row || row.welcome_claim_token !== claimToken) {
+              return { success: true, meta: { changes: 0 }, results: [] };
+            }
+            row.welcome_status = 'failed';
+            row.welcome_claim_token = null;
+            row.welcome_claim_until = null;
+            row.welcome_last_error = errCode;
+            if (revoke === 1) {
+              row.write_access_status = 'revoked';
+              row.write_access_updated_at = now;
+              row.next_reminder_at = null;
+            }
+            row.updated_at = now;
+            return { success: true, meta: { changes: 1 }, results: [] };
+          }
+          if (normalized.startsWith('UPDATE eitaa_users SET reminder_claim_token = ?')) {
+            const [claimToken, claimUntil, now, userId, maxCount, , minInactiveBefore, , , maxAttempts] =
+              boundValues as [string, number, number, string, number, number, number, number, number, number];
+            const row = users.get(userId);
+            if (
+              !row ||
+              row.reminders_enabled !== 1 ||
+              row.write_access_status !== 'granted' ||
+              row.reminder_count >= maxCount ||
+              row.next_reminder_at === null ||
+              row.next_reminder_at > now ||
+              row.last_activity_at > minInactiveBefore ||
+              (row.reminder_next_retry_at !== null && row.reminder_next_retry_at > now) ||
+              (row.reminder_claim_until !== null && row.reminder_claim_until >= now) ||
+              row.reminder_attempts >= maxAttempts
+            ) {
+              return { success: true, meta: { changes: 0 }, results: [] };
+            }
+            row.reminder_claim_token = claimToken;
+            row.reminder_claim_until = claimUntil;
+            row.reminder_attempts += 1;
+            row.updated_at = now;
+            return { success: true, meta: { changes: 1 }, results: [] };
+          }
+          if (normalized.startsWith('UPDATE eitaa_users SET reminder_count = ?')) {
+            const [newCount, now, nextReminderAt, , userId, claimToken] = boundValues as [
+              number, number, number | null, number, string, string
+            ];
+            const row = users.get(userId);
+            if (!row || row.reminder_claim_token !== claimToken) {
+              return { success: true, meta: { changes: 0 }, results: [] };
+            }
+            row.reminder_count = newCount;
+            row.last_reminder_sent_at = now;
+            row.next_reminder_at = nextReminderAt;
+            row.reminder_attempts = 0;
+            row.reminder_last_error = null;
+            row.reminder_next_retry_at = null;
+            row.reminder_claim_token = null;
+            row.reminder_claim_until = null;
+            row.updated_at = now;
+            return { success: true, meta: { changes: 1 }, results: [] };
+          }
+          if (normalized.startsWith('UPDATE eitaa_users SET reminder_last_error = ?')) {
+            const [errCode, nextRetryAt, revoke, , now, , , userId, claimToken] = boundValues as [
+              string, number | null, number, number, number, number, number, string, string
+            ];
+            const row = users.get(userId);
+            if (!row || row.reminder_claim_token !== claimToken) {
+              return { success: true, meta: { changes: 0 }, results: [] };
+            }
+            row.reminder_last_error = errCode;
+            row.reminder_next_retry_at = nextRetryAt;
+            row.reminder_claim_token = null;
+            row.reminder_claim_until = null;
+            if (revoke === 1) {
+              row.write_access_status = 'revoked';
+              row.write_access_updated_at = now;
+              row.next_reminder_at = null;
+            }
+            row.updated_at = now;
+            return { success: true, meta: { changes: 1 }, results: [] };
+          }
+          if (normalized.startsWith('UPDATE eitaa_users SET first_name = ?')) {
+            const [firstName, lastName, username, languageCode, promote, , , now, , nextReminderAt, , userId] =
+              boundValues as [string, string | null, string | null, string | null, number, number, number, number, number, number, number, string];
+            const row = users.get(userId);
+            if (!row) return { success: true, meta: { changes: 0 }, results: [] };
+            row.first_name = firstName;
+            row.last_name = lastName;
+            row.username = username;
+            row.language_code = languageCode;
+            if (promote === 1) {
+              row.write_access_status = 'granted';
+              row.write_access_source = 'init_data';
+              row.write_access_updated_at = now;
+            }
+            row.last_activity_at = now;
+            row.activity_source = 'open';
+            row.reminder_count = 0;
+            row.reminder_attempts = 0;
+            row.reminder_last_error = null;
+            row.reminder_next_retry_at = null;
+            row.reminder_claim_token = null;
+            row.reminder_claim_until = null;
+            row.next_reminder_at = row.reminders_enabled === 1 ? nextReminderAt : null;
+            row.updated_at = now;
+            return { success: true, meta: { changes: 1 }, results: [] };
+          }
+          if (normalized.startsWith('UPDATE eitaa_users SET write_access_status = ?')) {
+            const [nextStatus, now, , nextReminderAt, , , , , userId] = boundValues as [
+              EitaaUserRow['write_access_status'], number, string, number | null, string, string, string, number, string
+            ];
+            const row = users.get(userId);
+            if (!row) return { success: true, meta: { changes: 0 }, results: [] };
+            row.write_access_status = nextStatus;
+            row.write_access_source = 'sdk_callback';
+            row.write_access_updated_at = now;
+            if (nextStatus === 'granted') {
+              if (row.reminders_enabled === 1 && row.next_reminder_at === null) {
+                row.next_reminder_at = nextReminderAt;
+              }
+            } else {
+              row.next_reminder_at = null;
+              row.reminder_claim_token = null;
+              row.reminder_claim_until = null;
+            }
+            row.updated_at = now;
+            return { success: true, meta: { changes: 1 }, results: [] };
+          }
+          if (normalized.startsWith('UPDATE eitaa_users SET last_activity_at = ?')) {
+            const [now, source, nextReminderAt, , userId] = boundValues as [
+              number, string, number, number, string
+            ];
+            const row = users.get(userId);
+            if (!row) return { success: true, meta: { changes: 0 }, results: [] };
+            row.last_activity_at = now;
+            row.activity_source = source;
+            row.reminder_count = 0;
+            row.reminder_attempts = 0;
+            row.reminder_last_error = null;
+            row.reminder_next_retry_at = null;
+            row.reminder_claim_token = null;
+            row.reminder_claim_until = null;
+            row.next_reminder_at = row.reminders_enabled === 1 ? nextReminderAt : null;
+            row.updated_at = now;
+            return { success: true, meta: { changes: 1 }, results: [] };
+          }
+          if (normalized.startsWith('UPDATE eitaa_users SET reminders_enabled = ?')) {
+            const [enabled, , , nextReminderAt, now, userId] = boundValues as [
+              number, number, number, number | null, number, string
+            ];
+            const row = users.get(userId);
+            if (!row) return { success: true, meta: { changes: 0 }, results: [] };
+            row.reminders_enabled = enabled;
+            if (enabled === 1) {
+              row.reminder_count = 0;
+              row.next_reminder_at = nextReminderAt;
+            } else {
+              row.next_reminder_at = null;
+            }
+            row.reminder_attempts = 0;
+            row.reminder_last_error = null;
+            row.reminder_next_retry_at = null;
+            row.reminder_claim_token = null;
+            row.reminder_claim_until = null;
+            row.updated_at = now;
+            return { success: true, meta: { changes: 1 }, results: [] };
+          }
+          throw new Error(`Unhandled RUN in mock D1: ${normalized}`);
+        },
+      };
+    }
+
+    const db: D1Database = {
+      prepare: (query: string) => makeStmt(query),
+      batch: async () => [],
+      exec: async () => ({ count: 0, duration: 0 }),
+    };
+    return { db, users, events };
+  }
+
+  const sentPayloads: Array<{ chat_id: unknown; text: string }> = [];
+  let nextSendMode: 'ok' | 'blocked' = 'ok';
+  const mockFetch: typeof fetch = async (_input, init) => {
+    const body = JSON.parse(String(init?.body ?? '{}')) as {
+      token?: string;
+      chat_id?: unknown;
+      text?: string;
+    };
+    assert.equal(body.token, botToken);
+    if (nextSendMode === 'blocked') {
+      return new Response(
+        JSON.stringify({ ok: false, description: 'Forbidden: bot was blocked by the user' }),
+        { status: 403, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    sentPayloads.push({ chat_id: body.chat_id, text: String(body.text ?? '') });
+    return new Response(JSON.stringify({ ok: true, result: 'success' }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  };
+
+  const mockD1 = createMockD1();
+  const msgEnv = { ...workerEnv, DB: mockD1.db };
+  const t0 = nowReal;
+
+  // Health reports messagingConfigured: true when DB + token are present
+  const healthMsg = await handleWorkerRequest(
+    new Request('https://api.example.workers.dev/api/health'),
+    msgEnv,
+    { nowUnix: t0, fetchImpl: mockFetch, randomFn: () => 0 }
+  );
+  assert.deepEqual(await healthMsg.json(), {
+    ok: true,
+    eitaaAuthConfigured: true,
+    messagingConfigured: true,
+  });
+
+  // Unconfigured DB returns 503 for messaging mutation endpoints
+  const noDbWrite = await handleWorkerRequest(
+    new Request('https://api.example.workers.dev/api/eitaa/write-access', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ initData: initWithWriteFalse, granted: true }),
+    }),
+    workerEnv,
+    { nowUnix: t0, fetchImpl: mockFetch }
+  );
+  assert.equal(noDbWrite.status, 503);
+
+  // Invalid grant flag returns 400
+  const badGrant = await handleWorkerRequest(
+    new Request('https://api.example.workers.dev/api/eitaa/write-access', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ initData: initWithWriteFalse, granted: 'yes' }),
+    }),
+    msgEnv,
+    { nowUnix: t0, fetchImpl: mockFetch }
+  );
+  assert.equal(badGrant.status, 400);
+
+  // Step 1: Initial auth with allows_write_to_pm=false does NOT send welcome
+  const firstAuth = await handleWorkerRequest(
+    new Request('https://api.example.workers.dev/api/eitaa/auth', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ initData: initWithWriteFalse }),
+    }),
+    msgEnv,
+    { nowUnix: t0, fetchImpl: mockFetch, randomFn: () => 0 }
+  );
+  assert.equal(firstAuth.status, 200);
+  const firstAuthJson = (await firstAuth.json()) as {
+    messaging: { writeAccessStatus: string; welcomeStatus: string; configured: boolean };
+  };
+  assert.equal(firstAuthJson.messaging.writeAccessStatus, 'unknown');
+  assert.equal(firstAuthJson.messaging.configured, true);
+  assert.equal(sentPayloads.length, 0);
+
+  // Step 2: Granting shared write access sends ONE personalized welcome message
+  const grantRes = await handleWorkerRequest(
+    new Request('https://api.example.workers.dev/api/eitaa/write-access', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ initData: initWithWriteFalse, granted: true }),
+    }),
+    msgEnv,
+    { nowUnix: t0 + 10, fetchImpl: mockFetch, randomFn: () => 0 }
+  );
+  assert.equal(grantRes.status, 200);
+  const grantJson = (await grantRes.json()) as {
+    welcomeSentNow: boolean;
+    messaging: { writeAccessStatus: string; welcomeStatus: string };
+  };
+  assert.equal(grantJson.welcomeSentNow, true);
+  assert.equal(grantJson.messaging.writeAccessStatus, 'granted');
+  assert.equal(grantJson.messaging.welcomeStatus, 'sent');
+  assert.equal(sentPayloads.length, 1);
+  assert.ok(sentPayloads[0].text.includes('مریم'));
+
+  // Step 3: Repeated auth & write-access & cron NEVER send duplicate welcome
+  await handleWorkerRequest(
+    new Request('https://api.example.workers.dev/api/eitaa/auth', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ initData: initWithWriteFalse }),
+    }),
+    msgEnv,
+    { nowUnix: t0 + 20, fetchImpl: mockFetch, randomFn: () => 0 }
+  );
+  await handleWorkerRequest(
+    new Request('https://api.example.workers.dev/api/eitaa/write-access', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ initData: initWithWriteFalse, granted: true }),
+    }),
+    msgEnv,
+    { nowUnix: t0 + 30, fetchImpl: mockFetch, randomFn: () => 0 }
+  );
+  assert.equal(sentPayloads.length, 1);
+
+  // Step 4: Reminder cadence (too early at +24h, due at +48h+)
+  const cronEarly = await processScheduledMessages(msgEnv, {
+    nowUnix: t0 + 24 * 3600,
+    fetchImpl: mockFetch,
+    randomFn: () => 0,
+  });
+  assert.equal(cronEarly.welcomeSent, 0);
+  assert.equal(cronEarly.remindersSent, 0);
+
+  const tR1 = t0 + 20 + 48 * 3600 + 60;
+  const cronR1 = await processScheduledMessages(msgEnv, {
+    nowUnix: tR1,
+    fetchImpl: mockFetch,
+    randomFn: () => 0,
+  });
+  assert.equal(cronR1.remindersSent, 1);
+  assert.equal(sentPayloads.length, 2);
+
+  // Step 5: Real compression activity resets reminder cycle back to 0
+  const freshInit = await signEitaaInitDataWebCrypto(
+    {
+      auth_date: String(tR1 + 100),
+      user: JSON.stringify({ id: 444555, first_name: 'مریم', allows_write_to_pm: false }),
+    },
+    botToken
+  );
+  const actRes = await handleWorkerRequest(
+    new Request('https://api.example.workers.dev/api/eitaa/activity', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ initData: freshInit, kind: 'compression' }),
+    }),
+    msgEnv,
+    { nowUnix: tR1 + 100, fetchImpl: mockFetch, randomFn: () => 0 }
+  );
+  assert.equal(actRes.status, 200);
+  assert.equal(mockD1.users.get('444555')?.reminder_count, 0);
+  // Stale initData with allows_write_to_pm: false must NOT overwrite granted status!
+  assert.equal(mockD1.users.get('444555')?.write_access_status, 'granted');
+
+  // Step 6: Deliver max 3 reminders in one inactivity period, 4th run sends 0
+  let cursor = tR1 + 100;
+  for (let i = 1; i <= 3; i++) {
+    cursor += 48 * 3600 + 60;
+    const stepCron = await processScheduledMessages(msgEnv, {
+      nowUnix: cursor,
+      fetchImpl: mockFetch,
+      randomFn: () => 0,
+    });
+    assert.equal(stepCron.remindersSent, 1, `Expected reminder #${i} to be sent`);
+  }
+  const cronCap = await processScheduledMessages(msgEnv, {
+    nowUnix: cursor + 96 * 3600,
+    fetchImpl: mockFetch,
+    randomFn: () => 0,
+  });
+  assert.equal(cronCap.remindersSent, 0);
+  assert.equal(sentPayloads.length, 5); // 1 welcome + 1 pre-reset reminder + 3 post-reset reminders
+
+  // Step 7: Toggling reminders off disables scheduling
+  const freshInit2 = await signEitaaInitDataWebCrypto(
+    {
+      auth_date: String(cursor),
+      user: JSON.stringify({ id: 444555, first_name: 'مریم' }),
+    },
+    botToken
+  );
+  const prefOff = await handleWorkerRequest(
+    new Request('https://api.example.workers.dev/api/eitaa/preferences', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ initData: freshInit2, remindersEnabled: false }),
+    }),
+    msgEnv,
+    { nowUnix: cursor, fetchImpl: mockFetch, randomFn: () => 0 }
+  );
+  assert.equal(prefOff.status, 200);
+  assert.equal(mockD1.users.get('444555')?.reminders_enabled, 0);
+  assert.equal(mockD1.users.get('444555')?.next_reminder_at, null);
+
+  // Step 8: Permanent permission error revokes write_access_status automatically
+  await handleWorkerRequest(
+    new Request('https://api.example.workers.dev/api/eitaa/preferences', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ initData: freshInit2, remindersEnabled: true }),
+    }),
+    msgEnv,
+    { nowUnix: cursor, fetchImpl: mockFetch, randomFn: () => 0 }
+  );
+  nextSendMode = 'blocked';
+  const revokedRun = await processScheduledMessages(msgEnv, {
+    nowUnix: cursor + 48 * 3600 + 60,
+    fetchImpl: mockFetch,
+    randomFn: () => 0,
+  });
+  assert.equal(revokedRun.remindersFailed, 1);
+  assert.equal(mockD1.users.get('444555')?.write_access_status, 'revoked');
+
+  console.log('ALL SMART ENGINE, AUTH, ACCOUNT, ARCHIVE V2, WORKER, MESSAGING & UTILITY TESTS PASSED');
 }
 
 runTests().catch((err) => {

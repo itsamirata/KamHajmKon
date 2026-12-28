@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { getEitaaWebApp, getRawEitaaInitData } from './sdk.ts';
-import type { VerifiedEitaaUser } from './types.ts';
+import type { EitaaMessagingState, VerifiedEitaaUser } from './types.ts';
 
 export type EitaaAuthStatus =
   | 'checking'
@@ -16,11 +16,16 @@ export interface EitaaAuthState {
   platform: string | null;
   sdkVersion: string | null;
   errorCode: string | null;
+  messaging: EitaaMessagingState | null;
+  /** Kept strictly in memory for authenticated Worker calls during this session (never persisted to storage). */
+  initData: string;
+  setMessaging: (next: EitaaMessagingState) => void;
 }
 
 interface AuthResponsePayload {
   ok?: boolean;
   user?: VerifiedEitaaUser;
+  messaging?: EitaaMessagingState;
   error?: string;
 }
 
@@ -29,17 +34,24 @@ interface AuthResponsePayload {
  * Never trusts or reads `initDataUnsafe` for user identity or display name.
  */
 export function useEitaaAuth(): EitaaAuthState {
-  const [state, setState] = useState<EitaaAuthState>(() => {
+  const [state, setState] = useState<Omit<EitaaAuthState, 'setMessaging'>>(() => {
     const webApp = getEitaaWebApp();
+    const rawInitData = getRawEitaaInitData();
     return {
-      status: webApp && getRawEitaaInitData() ? 'checking' : 'guest',
+      status: webApp && rawInitData ? 'checking' : 'guest',
       user: null,
-      inEitaa: Boolean(webApp && getRawEitaaInitData()),
+      inEitaa: Boolean(webApp && rawInitData),
       platform: webApp?.platform || null,
       sdkVersion: webApp?.version || null,
       errorCode: null,
+      messaging: null,
+      initData: rawInitData,
     };
   });
+
+  const setMessaging = useCallback((next: EitaaMessagingState) => {
+    setState((prev) => ({ ...prev, messaging: next }));
+  }, []);
 
   useEffect(() => {
     const webApp = getEitaaWebApp();
@@ -53,6 +65,8 @@ export function useEitaaAuth(): EitaaAuthState {
         platform: webApp?.platform || null,
         sdkVersion: webApp?.version || null,
         errorCode: null,
+        messaging: null,
+        initData: '',
       });
       return;
     }
@@ -86,6 +100,8 @@ export function useEitaaAuth(): EitaaAuthState {
             platform: webApp?.platform || null,
             sdkVersion: webApp?.version || null,
             errorCode: null,
+            messaging: payload.messaging ?? null,
+            initData,
           });
           return;
         }
@@ -98,6 +114,8 @@ export function useEitaaAuth(): EitaaAuthState {
             platform: webApp?.platform || null,
             sdkVersion: webApp?.version || null,
             errorCode: payload.error ?? 'missing_bot_token',
+            messaging: null,
+            initData,
           });
           return;
         }
@@ -109,6 +127,8 @@ export function useEitaaAuth(): EitaaAuthState {
           platform: webApp?.platform || null,
           sdkVersion: webApp?.version || null,
           errorCode: payload.error ?? 'verification_failed',
+          messaging: null,
+          initData,
         });
       } catch (err) {
         if (cancelled || (err instanceof DOMException && err.name === 'AbortError')) return;
@@ -119,6 +139,8 @@ export function useEitaaAuth(): EitaaAuthState {
           platform: webApp?.platform || null,
           sdkVersion: webApp?.version || null,
           errorCode: 'network_error',
+          messaging: null,
+          initData,
         });
       }
     }
@@ -131,5 +153,5 @@ export function useEitaaAuth(): EitaaAuthState {
     };
   }, []);
 
-  return state;
+  return { ...state, setMessaging };
 }

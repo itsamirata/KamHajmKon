@@ -5,6 +5,7 @@ export interface VerifiedEitaaUser {
   fullName: string;
   username?: string;
   languageCode?: string;
+  allowsWriteToPm?: boolean;
 }
 
 export type VerifyInitDataError =
@@ -210,6 +211,10 @@ export async function verifyEitaaInitDataWebCrypto(
     parsedUser.language_code.trim().length > 0
       ? parsedUser.language_code.trim()
       : undefined;
+  const allowsWriteToPm =
+    typeof parsedUser.allows_write_to_pm === 'boolean'
+      ? parsedUser.allows_write_to_pm
+      : undefined;
   const queryId = urlParams.get('query_id') ?? undefined;
 
   return {
@@ -221,6 +226,7 @@ export async function verifyEitaaInitDataWebCrypto(
       fullName: lastName ? `${firstName} ${lastName}` : firstName,
       username,
       languageCode,
+      ...(allowsWriteToPm !== undefined ? { allowsWriteToPm } : {}),
     },
     authDate,
     queryId,

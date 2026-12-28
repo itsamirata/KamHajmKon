@@ -1,13 +1,15 @@
 import {
   AlertCircle,
+  Bell,
   ShieldCheck,
   Smartphone,
   UserCheck,
   UserRound,
 } from 'lucide-react';
-import type { EitaaAuthState } from '../../eitaa/index.ts';
+import { supportsEitaaWriteAccess, type EitaaAuthState } from '../../eitaa/index.ts';
 import {
   Badge,
+  Button,
   GlassCard,
   PageHeader,
   PalettePicker,
@@ -23,6 +25,8 @@ export interface AccountViewProps {
   eitaaAuth: EitaaAuthState;
   hapticEnabled: boolean;
   onChangeHaptic: (enabled: boolean) => void;
+  requestingWriteAccess: boolean;
+  onRequestWriteAccess: () => void;
 }
 
 function getInitial(name: string): string {
@@ -34,6 +38,8 @@ export function AccountView({
   eitaaAuth,
   hapticEnabled,
   onChangeHaptic,
+  requestingWriteAccess,
+  onRequestWriteAccess,
 }: AccountViewProps) {
   const { theme, palette, setTheme, setPalette } = useUnitherTheme();
   const isVerified = eitaaAuth.status === 'verified' && eitaaAuth.user !== null;
@@ -91,6 +97,35 @@ export function AccountView({
                   شناسه حساب: {toPersianDigits(eitaaAuth.user.id)}
                 </span>
               </div>
+
+              {eitaaAuth.messaging?.configured && (
+                <div className="border-t glass-divider pt-3 flex items-center justify-between gap-3 flex-wrap">
+                  <div className="flex items-center gap-2 text-xs text-theme-secondary">
+                    <Bell className="w-4 h-4 text-theme-accent shrink-0" />
+                    <span>
+                      {eitaaAuth.messaging.writeAccessStatus === 'granted'
+                        ? 'مجوز ارسال پیام خوش‌آمدگویی و یادآوری فعال است.'
+                        : eitaaAuth.messaging.writeAccessStatus === 'denied' ||
+                          eitaaAuth.messaging.writeAccessStatus === 'revoked'
+                        ? 'مجوز ارسال پیام غیرفعال است.'
+                        : 'مجوز ارسال پیام هنوز تأیید نشده است.'}
+                    </span>
+                  </div>
+                  {eitaaAuth.messaging.writeAccessStatus !== 'granted' &&
+                    supportsEitaaWriteAccess() && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        loading={requestingWriteAccess}
+                        onClick={onRequestWriteAccess}
+                      >
+                        {eitaaAuth.messaging.writeAccessStatus === 'unknown'
+                          ? 'فعال‌سازی پیام‌ها'
+                          : 'فعال‌سازی دوباره'}
+                      </Button>
+                    )}
+                </div>
+              )}
             </div>
           )}
 

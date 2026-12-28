@@ -12,8 +12,13 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   initEitaaMiniApp,
+  reportEitaaUserActivity,
+  reportEitaaWriteAccess,
+  requestEitaaWriteAccess,
+  supportsEitaaWriteAccess,
   syncEitaaChromeColors,
   triggerEitaaHaptic,
+  updateEitaaReminderPreference,
   useEitaaAuth,
   useEitaaBackButton,
 } from '../../eitaa/index.ts';
@@ -177,6 +182,9 @@ export function CompressorApp() {
   historyCompareRef.current = historyCompareItem;
   const runTokenRef = useRef(0);
   const loadedUserIdRef = useRef<number | null>(null);
+  const writePromptAttemptedRef = useRef<number | null>(null);
+  const [updatingReminders, setUpdatingReminders] = useState(false);
+  const [requestingWriteAccess, setRequestingWriteAccess] = useState(false);
 
   const haptic = useCallback(
     (kind: 'light' | 'medium' | 'selection' | 'success' | 'warning' | 'error') => {
@@ -283,6 +291,118 @@ export function CompressorApp() {
     if (storedUserTheme.theme !== theme) setTheme(storedUserTheme.theme);
     if (storedUserTheme.palette !== palette) setPalette(storedUserTheme.palette);
   }, [verifiedUserId, theme, palette, setTheme, setPalette]);
+
+  const handleRequestWriteAccess = useCallback(
+    async (silentAuto = false) => {
+      if (eitaaAuth.status !== 'verified' || !eitaaAuth.initData) return;
+      if (!supportsEitaaWriteAccess()) {
+        if (!silentAuto) {
+          showToast('نسخه فعلی ایتا از درخواست مجوز ارسال پیام پشتیبانی نمی‌کند.', 'warning');
+        }
+        return;
+      }
+
+      if (!silentAuto) setRequestingWriteAccess(true);
+      try {
+        const decision = await requestEitaaWriteAccess();
+        if (decision === null) {
+          if (!silentAuto) {
+            showToast('دریافت مجوز ارسال پیام در این محیط انجام نشد.', 'warning');
+          }
+          return;
+        }
+
+        const res = await reportEitaaWriteAccess(eitaaAuth.initData, decision);
+        if (res.ok && res.messaging) {
+          eitaaAuth.setMessaging(res.messaging);
+        }
+
+        if (!silentAuto) {
+          if (decision && res.ok) {
+            haptic('success');
+            showToast('مجوز ارسال پیام خوش‌آمدگویی و یادآوری فعال شد.', 'success');
+          } else if (!decision) {
+            haptic('selection');
+            showToast('ارسال پیام‌های مستقیم غیرفعال ماند.', 'info');
+          } else {
+            haptic('error');
+            showToast('ثبت وضعیت مجوز پیام انجام نشد.', 'error');
+          }
+        }
+      } finally {
+        if (!silentAuto) setRequestingWriteAccess(false);
+      }
+    },
+    [eitaaAuth, haptic, showToast]
+  );
+
+  const handleToggleReminders = useCallback(
+    async (enabled: boolean) => {
+      if (eitaaAuth.status !== 'verified' || !eitaaAuth.initData) return;
+      if (!eitaaAuth.messaging?.configured) {
+        showToast('سرویس پیام‌رسانی هنوز روی سرور فعال نشده است.', 'warning');
+        return;
+      }
+
+      setUpdatingReminders(true);
+      try {
+        const res = await updateEitaaReminderPreference(eitaaAuth.initData, enabled);
+        if (res.ok && res.messaging) {
+          eitaaAuth.setMessaging(res.messaging);
+          haptic('selection');
+          showToast(
+            enabled ? 'یادآوری‌های دوره‌ای فعال شد.' : 'یادآوری‌های دوره‌ای غیرفعال شد.',
+            'success'
+          );
+
+          if (
+            enabled &&
+            res.messaging.writeAccessStatus !== 'granted' &&
+            supportsEitaaWriteAccess()
+          ) {
+            await handleRequestWriteAccess(false);
+          }
+        } else {
+          haptic('error');
+          showToast('ذخیره تنظیم یادآوری انجام نشد. لطفاً دوباره امتحان کنید.', 'error');
+        }
+      } finally {
+        setUpdatingReminders(false);
+      }
+    },
+    [eitaaAuth, haptic, showToast, handleRequestWriteAccess]
+  );
+
+  // Prompt once per session on first verified visit when write access is still unknown
+  useEffect(() => {
+    if (
+      verifiedUserId === null ||
+      !eitaaAuth.initData ||
+      !eitaaAuth.messaging?.configured ||
+      eitaaAuth.messaging.writeAccessStatus !== 'unknown' ||
+      !supportsEitaaWriteAccess()
+    ) {
+      return;
+    }
+    if (writePromptAttemptedRef.current === verifiedUserId) return;
+
+    const sessionKey = `kamhajmkon_write_prompt_${verifiedUserId}`;
+    try {
+      if (window.sessionStorage.getItem(sessionKey) === '1') return;
+      window.sessionStorage.setItem(sessionKey, '1');
+    } catch {
+      // Proceed guarded by ref if sessionStorage is unavailable
+    }
+
+    writePromptAttemptedRef.current = verifiedUserId;
+    void handleRequestWriteAccess(true);
+  }, [
+    verifiedUserId,
+    eitaaAuth.initData,
+    eitaaAuth.messaging?.configured,
+    eitaaAuth.messaging?.writeAccessStatus,
+    handleRequestWriteAccess,
+  ]);
 
   // Load first page of archive metadata, summary stats, and real storage quota
   useEffect(() => {
@@ -615,6 +735,17 @@ export function CompressorApp() {
       setIsProcessing(false);
 
       if (successCount > 0) {
+        if (
+          eitaaAuth.status === 'verified' &&
+          eitaaAuth.initData &&
+          eitaaAuth.messaging?.configured
+        ) {
+          void reportEitaaUserActivity(eitaaAuth.initData, 'compression').then((res) => {
+            if (res.ok && res.messaging) {
+              eitaaAuth.setMessaging(res.messaging);
+            }
+          });
+        }
         setShowResultPage(true);
         window.scrollTo({ top: 0, behavior: 'auto' });
         haptic(
@@ -660,7 +791,7 @@ export function CompressorApp() {
         );
       }
     }
-  }, [format, compressionLevel, defaults, historyScopeKey, haptic, showToast]);
+  }, [format, compressionLevel, defaults, historyScopeKey, haptic, showToast, eitaaAuth]);
 
   const handleRemoveItem = useCallback(
     (id: string) => {
@@ -1103,6 +1234,8 @@ export function CompressorApp() {
           onChangeHaptic={(hapticEnabled) =>
             handleChangeDefaults({ ...defaults, hapticEnabled })
           }
+          requestingWriteAccess={requestingWriteAccess}
+          onRequestWriteAccess={() => void handleRequestWriteAccess(false)}
         />
       ) : activeTab === 'history' ? (
         <HistoryView
@@ -1129,6 +1262,11 @@ export function CompressorApp() {
           defaults={defaults}
           onChangeDefaults={handleChangeDefaults}
           onRequestReset={() => setConfirmResetOpen(true)}
+          eitaaAuth={eitaaAuth}
+          updatingReminders={updatingReminders}
+          onToggleReminders={(enabled) => void handleToggleReminders(enabled)}
+          requestingWriteAccess={requestingWriteAccess}
+          onRequestWriteAccess={() => void handleRequestWriteAccess(false)}
         />
       ) : items.length === 0 ? (
         <DropZone

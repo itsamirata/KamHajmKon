@@ -159,3 +159,44 @@ npm run dev
 - **خطای CORS در مرورگر یا ایتا:** مطمئن شوید `ALLOWED_ORIGINS` فقط پروتکل و دامنه است (`https://itsamirata.github.io`) بدون `/KamHajmKon` و بدون `/` انتهایی.
 - **درخواست احراز هویت به آدرس اشتباه می‌رود:** مقدار `VITE_API_BASE_URL` در GitHub Actions Variables را بررسی کنید و Workflow **Deploy Frontend to GitHub Pages** را دوباره اجرا کنید (چون این مقدار هنگام Build داخل `dist\` قرار می‌گیرد).
 - **لینک خالی یا صفحه سفید در GitHub Pages:** فایل `public\.nojekyll` و تنظیم `base: './'` در `vite.config.ts` را بررسی کنید (هر دو در پروژه تنظیم شده‌اند).
+
+---
+
+## راه‌اندازی Cloudflare D1 و Cron Trigger (پیام خوش‌آمدگویی و یادآوری‌های دوره‌ای)
+
+این مراحل فقط **یک بار** روی سیستم خودتان در **CMD** ویندوز انجام می‌شوند:
+
+```cmd
+cd /d "D:\Projects\KamHajmKon\worker"
+npx wrangler login
+npx wrangler d1 create kamhajmkon-db
+```
+
+1. مقدار `database_id` نمایش‌داده‌شده در خروجی را داخل فایل `worker\wrangler.jsonc` جایگزین عبارت `REPLACE_WITH_D1_DATABASE_ID` کنید.
+2. جداول دیتابیس را روی Cloudflare اعمال کنید:
+
+```cmd
+npx wrangler d1 migrations apply kamhajmkon-db --remote
+```
+
+3. Worker را دوباره منتشر کنید تا هم Binding دیتابیس `DB` و هم Cron Trigger ساعتی (`0 * * * *`) فعال شوند:
+
+```cmd
+npx wrangler deploy
+```
+
+4. برای بررسی فعال بودن دیتابیس، آدرس زیر را باز کنید یا با `curl.exe` تست کنید:
+
+```cmd
+curl.exe https://kamhajmkon-api.<subdomain>.workers.dev/api/health
+```
+
+در پاسخ باید `"messagingConfigured": true` دیده شود (مشروط به اینکه هم `DB` و هم Secret `EITAA_BOT_TOKEN` ثبت شده باشند).
+
+### ویرایش متن پیام‌ها
+متن پیام خوش‌آمدگویی و یادآوری‌های دوره‌ای به‌صورت کاملاً جداگانه در مسیر زیر قرار دارند و بدون تغییر منطق ارسال یا احراز هویت قابل ویرایش هستند:
+- `worker\src\messages\welcomeMessage.ts`
+- `worker\src\messages\reminderMessages.ts`
+
+پس از هر تغییر در متن پیام‌ها، کافی است `npx wrangler deploy` را دوباره اجرا کنید.
+

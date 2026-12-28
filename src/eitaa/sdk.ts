@@ -117,3 +117,39 @@ export function getRawEitaaInitData(): string {
   if (!webApp || typeof webApp.initData !== 'string') return '';
   return webApp.initData.trim();
 }
+
+/**
+ * Checks whether the current Eitaa client container exposes `requestWriteAccess`.
+ */
+export function supportsEitaaWriteAccess(): boolean {
+  const webApp = getEitaaWebApp();
+  return Boolean(webApp && typeof webApp.requestWriteAccess === 'function');
+}
+
+/**
+ * Requests permission from the user to send direct messages from this Mini App.
+ * Returns `true`/`false` when the host reports a decision, or `null` if unsupported.
+ */
+export function requestEitaaWriteAccess(): Promise<boolean | null> {
+  const webApp = getEitaaWebApp();
+  if (!webApp || typeof webApp.requestWriteAccess !== 'function') {
+    return Promise.resolve(null);
+  }
+
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (value: boolean | null) => {
+      if (settled) return;
+      settled = true;
+      resolve(value);
+    };
+
+    try {
+      webApp.requestWriteAccess?.((granted) => {
+        finish(Boolean(granted));
+      });
+    } catch {
+      finish(null);
+    }
+  });
+}

@@ -9,5 +9,16 @@
   "vars": {
     "EITAA_INIT_DATA_MAX_AGE_SEC": "86400",
     "ALLOWED_ORIGINS": "https://itsamirata.github.io"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "kamhajmkon-db",
+      "database_id": "REPLACE_WITH_D1_DATABASE_ID",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "triggers": {
+    "crons": ["0 * * * *"]
   }
 }
