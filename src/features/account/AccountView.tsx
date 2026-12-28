@@ -42,54 +42,54 @@ export function AccountView({
     <div className="max-w-lg mx-auto space-y-6 animate-view-enter">
       <PageHeader
         title="حساب کاربری"
-        subtitle="هویت تأییدشده ایتا و ترجیحات شخصی شما."
+        subtitle="اطلاعات حساب ایتا و ترجیحات شخصی شما."
       />
 
-      {/* Verified Eitaa Identity */}
-      <Section title="وضعیت اتصال به ایتا">
+      {/* Eitaa Account */}
+      <Section title="حساب ایتای شما">
         <GlassCard className="space-y-4">
           {eitaaAuth.status === 'checking' && (
             <div className="flex items-center gap-3 text-sm text-theme-secondary py-2">
-              <Spinner size="sm" label="در حال بررسی هویت" />
-              <span>در حال اعتبارسنجی امن داده‌های ایتا در سرور...</span>
+              <Spinner size="sm" label="در حال بررسی حساب" />
+              <span>در حال بررسی اتصال حساب ایتای شما...</span>
             </div>
           )}
 
           {isVerified && eitaaAuth.user && (
-            <div className="space-y-4">
+            <div className="space-y-3.5">
               <div className="flex items-center justify-between gap-3">
                 <div className="flex items-center gap-3.5 min-w-0">
-                  <div className="unither-icon-badge w-13 h-13 rounded-2xl inline-flex items-center justify-center text-white text-xl font-black shrink-0">
+                  <div className="unither-icon-badge w-12 h-12 sm:w-13 sm:h-13 rounded-2xl inline-flex items-center justify-center text-white text-xl font-black shrink-0">
                     {getInitial(eitaaAuth.user.firstName)}
                   </div>
-                  <div className="min-w-0">
+                  <div className="min-w-0 space-y-0.5">
                     <div className="text-base font-black text-theme-primary truncate">
                       {eitaaAuth.user.fullName}
                     </div>
-                    <div className="text-xs text-theme-muted mt-0.5 tabular-nums flex items-center gap-1.5 flex-wrap">
-                      <span>شناسه: {toPersianDigits(eitaaAuth.user.id)}</span>
-                      {eitaaAuth.user.username && (
-                        <>
-                          <span>•</span>
-                          <span dir="ltr">@{eitaaAuth.user.username}</span>
-                        </>
-                      )}
-                    </div>
+                    {eitaaAuth.user.username && (
+                      <div className="text-xs text-theme-secondary truncate" dir="ltr">
+                        @{eitaaAuth.user.username}
+                      </div>
+                    )}
                   </div>
                 </div>
-                <Badge variant="success" icon={<UserCheck className="w-3.5 h-3.5" />}>
-                  تأییدشده
+                <Badge
+                  variant="success"
+                  icon={<UserCheck className="w-3.5 h-3.5" />}
+                  className="shrink-0"
+                >
+                  متصل
                 </Badge>
               </div>
 
-              <div className="border-t glass-divider pt-3 flex items-center justify-between gap-2 text-xs text-theme-muted">
-                <span className="inline-flex items-center gap-1.5">
-                  <ShieldCheck className="w-4 h-4 text-theme-accent shrink-0" />
-                  احراز هویت سمت سرور انجام شد
+              <div className="border-t glass-divider pt-3 flex items-center justify-between gap-2 flex-wrap">
+                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-600 dark:text-emerald-300">
+                  <ShieldCheck className="w-4 h-4 shrink-0" />
+                  حساب شما با موفقیت متصل شده است
                 </span>
-                {eitaaAuth.platform && (
-                  <span className="tabular-nums">پلتفرم: {eitaaAuth.platform}</span>
-                )}
+                <span className="text-[11px] text-theme-muted tabular-nums">
+                  شناسه حساب: {toPersianDigits(eitaaAuth.user.id)}
+                </span>
               </div>
             </div>
           )}
@@ -99,11 +99,11 @@ export function AccountView({
               <AlertCircle className="w-5 h-5 text-amber-500 shrink-0 mt-0.5" />
               <div className="space-y-1">
                 <div className="text-sm font-bold text-theme-primary">
-                  احراز هویت سرور پیکربندی نشده است
+                  اتصال حساب فعلاً در دسترس نیست
                 </div>
                 <p className="text-xs text-theme-secondary leading-6">
-                  برنامک داخل ایتا باز شده، اما توکن ربات (<code className="font-mono text-[11px]">EITAA_BOT_TOKEN</code>)
-                  روی سرور تنظیم نشده است. به دلایل امنیتی، اطلاعات تأییدنشده نمایش داده نمی‌شود.
+                  در حال حاضر اطلاعات حساب ایتا دریافت نمی‌شود و برنامه با تنظیمات همین دستگاه ادامه
+                  می‌یابد.
                 </p>
               </div>
             </div>
@@ -114,11 +114,11 @@ export function AccountView({
               <AlertCircle className="w-5 h-5 text-rose-500 shrink-0 mt-0.5" />
               <div className="space-y-1">
                 <div className="text-sm font-bold text-theme-primary">
-                  اعتبارسنجی هویت ناموفق بود
+                  امکان تأیید حساب ایتا فراهم نشد
                 </div>
                 <p className="text-xs text-theme-secondary leading-6">
-                  امضای داده‌های ارسالی ایتا در سرور تأیید نشد؛ بنابراین هویت تأییدنشده نمایش داده
-                  نمی‌شود و برنامه با تنظیمات محلی مرورگر اجرا می‌گردد.
+                  لطفاً برنامک را یک‌بار ببندید و دوباره از داخل ایتا باز کنید. تا آن زمان برنامه با
+                  تنظیمات همین دستگاه کار می‌کند.
                 </p>
               </div>
             </div>

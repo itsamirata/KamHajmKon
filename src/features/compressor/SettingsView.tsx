@@ -11,11 +11,11 @@ import {
   PageHeader,
   RangeSlider,
   Section,
-  SegmentedControl,
   ToggleSwitch,
 } from '../../index.ts';
-import type { CompressorDefaults, OutputFormatOption } from '../../types/compressor.ts';
+import type { CompressorDefaults } from '../../types/compressor.ts';
 import { toEnglishDigits, toPersianDigits } from '../../utils/persian.ts';
+import { OutputFormatSelector } from './OutputFormatSelector.tsx';
 import { getCompressionLevelLabel } from './smartEngine.ts';
 
 export interface SettingsViewProps {
@@ -23,13 +23,6 @@ export interface SettingsViewProps {
   onChangeDefaults: (next: CompressorDefaults) => void;
   onRequestReset: () => void;
 }
-
-const DEFAULT_FORMAT_OPTIONS: Array<{ value: OutputFormatOption; label: string }> = [
-  { value: 'auto', label: 'هوشمند' },
-  { value: 'original', label: 'اصلی' },
-  { value: 'image/webp', label: 'WebP' },
-  { value: 'image/jpeg', label: 'JPEG' },
-];
 
 const WIDTH_PRESETS = [1920, 1280, 1080, 720];
 
@@ -64,23 +57,11 @@ export function SettingsView({
       {/* Smart Compression Defaults */}
       <Section title="پیش‌فرض‌های فشرده‌سازی">
         <GlassCard className="space-y-5">
-          <div className="space-y-2">
-            <div className="text-xs font-semibold text-theme-secondary">فرمت خروجی پیش‌فرض</div>
-            <SegmentedControl<OutputFormatOption>
-              ariaLabel="فرمت خروجی پیش‌فرض"
-              size="sm"
-              options={DEFAULT_FORMAT_OPTIONS}
-              value={
-                defaults.defaultFormat === 'image/png' || defaults.defaultFormat === 'image/avif'
-                  ? 'auto'
-                  : defaults.defaultFormat
-              }
-              onChange={(defaultFormat) => update({ defaultFormat })}
-            />
-            <p className="text-xs text-theme-muted leading-5">
-              در حالت «هوشمند»، برنامه با بررسی محتوا و شفافیت تصویر، بهترین فرمت (AVIF، WebP، JPEG یا PNG) را انتخاب می‌کند.
-            </p>
-          </div>
+          <OutputFormatSelector
+            label="فرمت خروجی پیش‌فرض"
+            value={defaults.defaultFormat}
+            onChange={(defaultFormat) => update({ defaultFormat })}
+          />
 
           <div className="border-t glass-divider pt-4">
             <RangeSlider
