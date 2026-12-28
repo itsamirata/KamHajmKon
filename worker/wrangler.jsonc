@@ -14,7 +14,7 @@
     {
       "binding": "DB",
       "database_name": "kamhajmkon-db",
-      "database_id": "REPLACE_WITH_D1_DATABASE_ID",
+      "database_id": "39cbb531-36c3-40c0-9d7f-c6a6b754803f",
       "migrations_dir": "migrations"
     }
   ],
